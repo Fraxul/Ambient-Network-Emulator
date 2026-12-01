@@ -1,0 +1,6 @@
+# This file is the source of truth for SDK configuration.
+# Modifications to the generated sdkconfig file (ex. by `pio run -t menuconfig`)
+# will be overwritten on build.
+
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
