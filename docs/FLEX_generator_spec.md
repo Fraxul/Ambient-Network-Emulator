@@ -15,15 +15,18 @@ Status of each statement: **[V]** validated end-to-end on the emulated firmware,
 
 ## 1. Electrical interface
 
-| Radio-module pin | PIC pin | Direction (emulator view) | What the emulator does |
+| Radio-module pin | PIC/Host pin | Direction (emulator view) | Semantics / What the emulator does |
 |---|---|---|---|
-| FSK Out 1 (FSKO1) | RB0/INT0 | **output** | FLEX bitstream, `RB0 = NOT D` (§3) [V] |
-| FSK Out 2 (FSKO2) | RB1 | output | hold **low** (only used in 4-level modes) [V] |
-| Alarm Out | RC5 | output | hold **low** (high = "radio VCC < 1.05 V", reported to the display) [C] |
-| Battery Saving Control | RA1 | input | high = PIC wants to receive; may be used to gate transmission/power, or ignored [C] |
-| QC1/QC2 | RA2 | input | slicer quick-charge request; ignore [C] |
-| FIL VAR | RC2 | input | 1 = 1600 sym/s filter; ignore [C] |
-| VDD / GND | — | — | common ground required |
+| **[1]** Alarm Out | RC5 | output | hold **low** (high = "radio VBAT < 1.05 V", reported to the display) [C] |
+| **[2]** FSK Out 1 (FSKO1) | RB0/INT0 | **output** | FLEX bitstream, `RB0 = NOT D` (§3) [V] |
+| **[3]** FSK Out 2 (FSKO2) | RB1 | output | hold **low** (only used in 4-level modes) [V] |
+| **[4]** QC1/QC2 | RA2 | input | slicer quick-charge request; ignore [C] |
+| **[5]** VBAT | 1.5v | | Radio chip power supply |
+| **[6]** FIL VAR | RC2 | input | 1 = 1600 sym/s filter; ignore [C] |
+| **[7]** VIO  | 3.3v | | Pull-up reference voltage for Alarm Out, FSKO1, FSKO2 |
+| **[8]** N/C  | | | |
+| **[9]** Battery Saving Control | RA1 | input | high = PIC wants to receive; may be used to gate transmission/power, or ignored [C] |
+| **[10]** GND | | | common ground required |
 
 * Remove or disconnect the radio module (or at least its FSKO outputs); don't drive against
   its output stage.
