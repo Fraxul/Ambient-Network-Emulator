@@ -1,0 +1,256 @@
+# FLEX frame generator for the Ambient Flurry — specification & reference
+
+Goal: replace the dead FLEX pager receiver module with an emulator (planned: ESP32-C6, PARLIO)
+that drives the PIC18F25K20's FSK inputs with a synthesized FLEX bitstream carrying time and
+weather. No firmware changes on either MCU.
+
+Reference implementation: `tools/flex_gen.py` (pure Python, no dependencies).
+Validation harness: `tools/pic18emu.py` + `tools/flurry_sim.py` run the **real**
+`flurry_full.bin` in a PIC18 emulator and feed it the generated bitstream on RB0 (§9).
+
+Status of each statement: **[V]** validated end-to-end on the emulated firmware,
+**[C]** read from the firmware, **[I]** inference / not yet tested on hardware.
+
+---
+
+## 1. Electrical interface
+
+| Radio-module pin | PIC pin | Direction (emulator view) | What the emulator does |
+|---|---|---|---|
+| FSK Out 1 (FSKO1) | RB0/INT0 | **output** | FLEX bitstream, `RB0 = NOT D` (§3) [V] |
+| FSK Out 2 (FSKO2) | RB1 | output | hold **low** (only used in 4-level modes) [V] |
+| Alarm Out | RC5 | output | hold **low** (high = "radio VCC < 1.05 V", reported to the display) [C] |
+| Battery Saving Control | RA1 | input | high = PIC wants to receive; may be used to gate transmission/power, or ignored [C] |
+| QC1/QC2 | RA2 | input | slicer quick-charge request; ignore [C] |
+| FIL VAR | RC2 | input | 1 = 1600 sym/s filter; ignore [C] |
+| VDD / GND | — | — | common ground required |
+
+* Remove or disconnect the radio module (or at least its FSKO outputs); don't drive against
+  its output stage.
+* **[I] Check voltage levels before connecting**: measure the PIC's VDD and the module's
+  supply. If the PIC runs at 3.3 V the ESP32-C6's GPIOs can drive RB0/RB1 directly; a
+  ~1 kΩ series resistor is cheap insurance.
+* The emulator never needs to talk to the display MCU.
+
+## 2. Timing
+
+| Parameter | Value | Notes |
+|---|---|---|
+| Bit rate | **1600 bit/s** (625 µs/bit), 2-level | the PIC also understands 3200/6400, not needed [C] |
+| Frame | **3000 bits = 1.875 s** exactly | |
+| Frame numbering | 128 frames per 4-minute cycle, 15 cycles per hour | |
+| Frame alignment | frame `f` of cycle `c` starts at `hh:00:00 + c·240 s + f·1.875 s` **UTC** | the clock's minutes/seconds are *derived from* (c, f) [V] |
+| Bit-clock accuracy | **±100 ppm** relative to the PIC's 9.8304 MHz crystal (design target) | measured tolerance on the emulated firmware with a frame filled to the last block: ±150 ppm OK, −200 ppm fails, +200 ppm OK [V]. The PIC samples the data blocks open-loop (it disables edge tracking after sync-2) |
+| Jitter | keep edges within a few µs | the PIC samples at mid-bit (±~150 µs of margin before clock error) [I] |
+| Transmission | **continuous**, every frame | the PIC tracks frames and wakes ≈20 ms before each; with gaps it falls back to continuous search, which also works [C] |
+| Absolute UTC alignment | as good as practical (tens of ms) | sets the seconds of the clock; FLEX itself is GPS-synchronised |
+
+Frames with no message still carry sync + FIW + BIW + idle codewords (`build_frame_words([])`).
+
+## 3. Bit polarity
+
+The PIC decodes `D = NOT(RB0)` [V]. All layouts below are in **D-space**; invert when driving
+RB0. With the PIC's debug output enabled, it prints `^` on correct lock and `` ` `` when locked
+on the inverted pattern (no data decoded) [V].
+
+## 4. Frame layout (1600 bit/s, 2-level, phase A only)
+
+| Bit offset | Length | Content (D-space) |
+|---|---|---|
+| 0 | 32 | bit sync: `1010…` |
+| 32 | 32 | A word `0x78F35939`, **MSB first** |
+| 64 | 16 | B word `0x5555` (alternating; not checked) |
+| 80 | 32 | ~A word `0x870CA6C6`, MSB first |
+| 112 | 32 | FIW codeword, **LSB first** |
+| 144 | 40 | sync-2: alternating bits (content not checked, edges used for phase lock) |
+| 184 | 2816 | 11 blocks × 256 bits, interleaved (§6) |
+
+Sync-2 must be exactly 40 bits: the PIC counts 25 ms and then starts de-interleaving [C][V].
+
+## 5. Codewords
+
+32-bit codeword, transmitted bit 0 first:
+
+| Bits | Content |
+|---|---|
+| 0–20 | 21 information bits |
+| 21–30 | BCH(31,21) parity |
+| 31 | even parity over bits 0–30 (not checked by the PIC) |
+
+**BCH convention (critical):** bit `i` of the codeword is the coefficient of `x^(30−i)`
+(determined from the PIC's syndrome loop 0x314C and bit-flip routine 0x310A). Generator
+`g(x) = x¹⁰+x⁹+x⁸+x⁶+x⁵+x³+1` (0x769), field GF(32) with `x⁵+x²+1`. Systematic encoding:
+
+```
+m(x) = Σ info_i · x^(30−i)          (i = 0..20)
+p(x) = m(x) mod g(x)
+codeword bit (30−k) = coefficient of x^k in p(x)   (k = 0..9  → bits 21..30)
+```
+
+The PIC corrects up to 2 bit errors; a word with 3+ errors poisons the record it's in.
+
+**4-bit checksum** (FIW, BIW, vector words), bits 0–3:
+`~(nib(4..7) + nib(8..11) + nib(12..15) + nib(16..19) + bit20) & 0xF`.
+
+### Test vectors [V: these exact words decoded on the emulated PIC]
+
+| Input | Codeword (hex, bit 0 = LSB) |
+|---|---|
+| info 0x000000 | `00000000` |
+| info 0x1FFFFF | `FFFFFFFF` |
+| info 0x000001 | `96E00001` |
+| info 0x100000 | `CB700000` |
+| data aw1 0x00296E | `5CA0296E` |
+| data aw2 0x1FFFDA | `23FFFFDA` |
+| personal aw1 0x0012A1 | `9CE012A1` |
+| personal aw2 0x1FFFD9 | `18DFFFD9` |
+| FIW cycle 1, frame 112 | `35407017` |
+| FIW cycle 0, frame 0 | `C140000F` |
+| BIW1 addr start 1, vector start 3 | `B5400C03` |
+| vector type 5, start 5, 3 words | `B420C2D4` |
+
+Whole-frame vector: cycle 1 / frame 112 (2026-12-01 18:07:30 UTC) carrying one data message
+with the time record `!T'%(   5!,2!(` → RB0 levels packed MSB-first = 375 bytes, SHA-256
+`c47f699c769cdc5cd3c5fde1499a6ef4f7ac0202eb13121d9f5a0164d2f8fe18`, starting
+`55555555870ca6c6aaaa78f3593917f1fd53555555555569…` (`python tools/flex_gen.py` prints it).
+
+## 6. Blocks and interleaving
+
+The 88 phase-A codewords `W[0..87]` form 11 blocks of 8. Block `b` is sent as
+
+```
+for k in 0..31:            # bit index within codeword
+    for j in 0..7:         # codeword within block
+        send bit k of W[8b + j]
+```
+
+## 7. Frame content (one or two messages per frame)
+
+| Word | Content |
+|---|---|
+| 0 | BIW1: E = 0 (address field starts at word 1), vector field start `V = 1 + 2n`, priority 0, carry-on 0 |
+| 1 … 2n | long addresses, 2 words each (aw1, aw2) |
+| V … V+2n−1 | per message: vector word (type 5, start word, N = 1 + body words), then the alphanumeric header word |
+| V+2n … | message bodies |
+| rest | idle codewords (`0x1FFFFF` info) |
+
+Alphanumeric header word: bits 0–9 K checksum, bit 10 C = 0 (single fragment — required),
+bits 11–12 F = 3, bits 13–18 message number, bit 19 R = 0, bit 20 M = 0.
+Body: word 1 = signature S (7 bits) + 2 chars; following words 3 chars each (7 bits per char,
+bits 0–6, 7–13, 14–20); pad with ETX (0x03).
+`S = ~(Σ chars > 0x1F) & 0x7F` — verified by the PIC [V]. K is not checked by the PIC [C];
+`flex_gen` computes the usual definition.
+
+Rules learned from the firmware:
+* **At most one message per address per frame** — the second one is ignored [V]. Concatenate
+  records into one message instead [V].
+* Data + personal message in the same frame is fine (different addresses) [C].
+* Capacity: `start + body words ≤ 88` → ≈ 245 characters for one message per frame.
+* Control characters inside Ambient records corrupt them; only use 0x20–0x7D.
+
+Addresses (FLEX long addresses):
+
+| Use | aw1 | aw2 | capcode |
+|---|---|---|---|
+| Weather/time data | 0x00296E | 0x1FFFDA | 3291502 |
+| Personal messages | 0x0012A1 | 0x1FFFD9 | 3318433 |
+
+## 8. Ambient payload
+
+Details of every record: `Broadcast_data_format.md`. Encoders in `flex_gen.py`:
+
+| Function | Produces | Verified |
+|---|---|---|
+| `time_record(utc, cycle, frame, max_age, dst)` | `!T` + 12 chars | [V] |
+| `a_record(city, weekday, highs, lows, current, cur_code, day_codes)` | 8-day forecast, one city | [V] |
+| `b_records(first_city, weekday, temps)` | current temperatures (22/body) | [V] |
+| `c_records`, `k_records`, `g_records`, `h_records`, `i_records` | per-city packed values | [V] |
+| `def_records(first_city, weekday, days, …)` | D/E/F partial forecasts | [V] (D) |
+| `j_record(city, weekday, name)` | 25-char name | [V] |
+| `v_record(expire_hour, mask)` | manifest | [C] only |
+| `personal_message(device_id, text)` | personal message text | [V] |
+
+Payload rules:
+1. **Send the time first.** `~` records are ignored until the clock is valid. The `!T` record
+   must start its message (the parser is only in its idle state at message start); `~` records
+   may follow in the same message [V].
+2. `!T` carries the **UTC** date and hour; the minute byte must be the minute of the frame
+   that carries it (`cycle·4 + frame/32`), and `max_age` rejects stale records. `dst=True`
+   clears flag bit 3 → the PIC adds an hour in DST-capable zones [C].
+3. Header weekday = the PIC's weekday of the **UTC date** (`pic_weekday()`, Monday = 0) for
+   day 0 of the data. Day 0 should be "today"; the PIC re-aligns around its 11:00 UTC rollover
+   [C][V].
+4. The first `!T` after power-up (and the daily rollover at 11:00 UTC) makes the PIC rewrite
+   all 152 city slots in the 24AA128. On hardware that takes ~2–3 s of I2C traffic [I]; in the
+   emulator (instant I2C) the rest of that frame was already lost (`#ERR3D`). **Don't put
+   anything else in the frame that carries the first time sync, and repeat data periodically.**
+5. The PIC wipes all weather at power-up, so the generator should cycle the full data set
+   continuously (e.g. time every minute; each city's `A` record every few minutes).
+6. City index ↔ city on the display: defined by the display MCU (unknown). Send distinct
+   values to several indices and look at the clock, or watch the display's `~QW c` queries on
+   the PIC's TX line (§10).
+
+Bandwidth: one frame carries ~245 chars ≈ 6 `A` records (35 chars each) or a 152-city `B` set
+(221 chars). All 152 cities' `A` records take ~26 frames ≈ 49 s.
+
+## 9. Reference implementation & emulator validation
+
+```
+python tools/flex_gen.py                     # self-checks + one frame hex dump
+python tools/flurry_sim.py                   # boot real firmware, 9 frames, query results
+python tools/flurry_sim.py --all             # + C/K/G/H/I/D records
+python tools/flurry_sim.py --fullframe --ppm=150 --frames=5   # clock-tolerance test
+python tools/flurry_sim.py --invert --frames=4                # polarity diagnostic
+python tools/flurry_sim.py --sleep           # PIC allowed to sleep between frames
+python tools/flurry_sim.py --combo --frames=7                 # !T + ~ records in one message
+```
+
+`flurry_sim.py` boots the firmware (it prints its normal banner and passes its own EEPROM,
+pager-line, shorts and crystal self-tests), enables debug (`~C(`), streams frames on RB0,
+then queries the PIC as the display would (`~QG`, `~QT`, `~QW c`, `~QM`) and checks the reply
+checksums.
+
+Results (2026-12-01):
+
+| Test | Result |
+|---|---|
+| Sync / polarity | `^` every frame; inverted stream → `` ` `` and nothing decoded |
+| Time | record sent in cycle 1 frame 114 (18:07:33.75 UTC); queried 7 frames later: `~QG` = 2026-12-01 18:07:47, `~QT` = 14:07:47 (zone 0, UTC−4) |
+| `A` + `J` | city 5: highs/lows (2.5 °F steps), current code, 7 day codes, name all returned |
+| `B` | current temps + trend (falling 55→35 °F) |
+| `C/K/G/H/I/D` | all fields returned exactly as encoded |
+| Personal message | `~QM` returns the text |
+| Clock error | full frame decodes at ±150 ppm and +200 ppm; fails at −200 ppm |
+| Two messages, same address, one frame | second ignored |
+| Sleep enabled | PIC sleeps/wakes per frame, all data received |
+
+Emulator limitations: I2C EEPROM writes are instantaneous (real 24AA128 needs ~5 ms per
+page); the INT0 input is ideal (no noise); the display MCU is not emulated (RB2 low or high
+by script).
+
+## 10. Bring-up on the real clock
+
+1. Power the clock with the radio module's FSKO1/FSKO2/Alarm lines disconnected; drive RB0
+   from the emulator, RB1 and RC5 low.
+2. Passive check: watch the PIC's TX (RC6, J4 pin 4) at 115200 8N1. Without debug you will see
+   the display MCU's queries echoed and the PIC's answers; after a `!T` the `~QG`/`~QT`
+   answers (if the display uses them) switch from zeros to the time.
+3. Debug traces need `~C(` sent to the PIC's RX, which the display MCU also drives — only do
+   that with a series resistor / while the display holds the line idle, or skip it.
+4. Start with time only, then one `A` record for a city index, and see what the display
+   shows.
+
+## 11. ESP32-C6 / PARLIO notes [I]
+
+* Data: 2 PARLIO data lines (RB0, RB1) or 1 line (RB1 tied low separately). One frame at
+  1 sample/bit is 3000 samples (375 bytes at 1 bit/sample); generate frame `n+1` while frame
+  `n` is being sent (ping-pong DMA buffers).
+* Bit clock: 1600 Hz from a crystal-derived source. If the PARLIO TX clock divider cannot reach
+  1600 Hz directly (check the C6 TRM for the divider range), oversample: e.g. 16 samples per bit
+  at 25.6 kHz. Any integer oversampling ratio is fine; what matters is the ±100 ppm bit-rate
+  accuracy.
+* Start each frame on a timer compare scheduled from SNTP/UTC time so that frame boundaries
+  stay aligned to `hh:00:00 + n·1.875 s`. Continuous back-to-back transmission keeps the
+  bit clock phase-continuous; re-align only if the error grows beyond a few ms.
+* Keep the transmitter running even with nothing to send (empty frames), so the PIC stays
+  locked.

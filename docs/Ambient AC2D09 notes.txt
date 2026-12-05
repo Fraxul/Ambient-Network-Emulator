@@ -1,0 +1,74 @@
+Radio interface microcontroller part number: PIC18F25K20-I/SS
+
+PIC package pins for programming:
+
+Pin 1: /MCLR/VPP
+Pin 8: Vss
+Pin 19: Vss
+Pin 20: Vdd
+Pin 26: Pgm
+Pin 27: Pgc
+Pin 28: Pgd
+
+J4/CON10
+Pinning, top-board view:
+
+     J4
+   CON10
+1  3  5  7  9
+2  4  6  8 10
+
+1: maybe power? 3v3, both on wall and backup battery power
+2: Pin 24  -- RB3/AN9/C12IN2-/CCP2
+3: GND
+4: Pin 17  -- RC6/TX/CK
+5: Pin 18  -- RC7/RX/DT
+6: PGC
+7: PGD
+8: /MCLR/VPP
+9: Pin 7   -- RA5/AN4/SS/HLVDIN/C2OUT
+10: ??? (NC?)
+
+PICKit 3 programming connector pinout
+1: MCLR/VPP
+2: VDD_TGT
+3: GND
+4: PGD (ICSPDAT)
+5: PGC (ICSPCLK)
+6: PGM (LVP)
+
+8515 FLEX pager receiver chip -> Radio Module connections:
+1: Alarm Out (low-voltage alarm)
+2: FSK Out 1
+3: FSK Out 2
+4: QC1/QC2 (8515 Pins 15/16, shorted together)
+5: TP1, Pin 4 - VCC
+6: FIL VAR (Bit-rate filter selection)
+7: TP2, 100k R to FSKO1, 100K R to FSKO2 -- I/O supply voltage?
+8:  ??? (possible N/C)
+9: 12K R to TP6, BSC (Battery Saving Control; high: normal mode, low: battery saving mode)
+10: GND
+
+Radio Module -> PIC connections:
+1: Alarm Out -- Pin 16  RC5/SDO
+2: FSK Out 1 -- Pin 21  RB0/INT0/FLT0/AN12
+3: FSK Out 2 -- Pin 22  RB1/INT1/AN10/C12IN3-/P1C
+4: QC1/QC2   -- Pin  4  RA2/AN2/VREF-/CVREF/C2IN+
+5: radio logic power? 1.5v
+6: FIL VAR   -- Pin 13  RC2/CCP1/P1A
+7: VDD -- 3.3v
+8: ??? (possible N/C)
+9: BSC       -- Pin  3  RA1/AN1/C12IN1-
+10: GND
+
+24AA128 memory connects to pin 14 and 15 of the PIC (SCL/RC3, SDA/RC4)
+
+To find:
+RA1: Radio BSC (battery saving control)
+RA2: Radio QC1+QC2
+RA3: Pin  5: unknown (trace under chip, if it's connected)
+RA4: Pin  6: via to unknown
+RB2: Pin 23: via to unknown
+RB4: Pin 25: 10k pulldown (R26), via to unknown
+RB5: Pin 26: 10k series (R23), via to unknown
+RC5: Alarm Out
