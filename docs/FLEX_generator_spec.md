@@ -9,7 +9,8 @@ Validation harness: `tools/pic18emu.py` + `tools/flurry_sim.py` run the **real**
 `flurry_full.bin` in a PIC18 emulator and feed it the generated bitstream on RB0 (§9).
 
 Status of each statement: **[V]** validated end-to-end on the emulated firmware,
-**[C]** read from the firmware, **[I]** inference / not yet tested on hardware.
+**[C]** read from the firmware, **[I]** inference / not yet tested on hardware, **[H]** confirmed on
+the real clock with the ESP32-C6 emulator (§12).
 
 ---
 
@@ -52,7 +53,7 @@ Frames with no message still carry sync + FIW + BIW + idle codewords (`build_fra
 
 ## 3. Bit polarity
 
-The PIC decodes `D = NOT(RB0)` [V]. All layouts below are in **D-space**; invert when driving
+The PIC decodes `D = NOT(RB0)` [V][H]. All layouts below are in **D-space**; invert when driving
 RB0. With the PIC's debug output enabled, it prints `^` on correct lock and `` ` `` when locked
 on the inverted pattern (no data decoded) [V].
 
@@ -257,3 +258,23 @@ by script).
   bit clock phase-continuous; re-align only if the error grows beyond a few ms.
 * Keep the transmitter running even with nothing to send (empty frames), so the PIC stays
   locked.
+
+## 12. Hardware results (2026-12-05)
+
+Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the real Flurry:
+
+* **PARLIO:** 40 MHz XTAL / 3125 = 12.8 kHz, 8 samples per bit, 2 data lines (FSKO2 held at 0),
+  one transaction per frame. A 16 MS/s logic-analyzer capture decodes with no BCH errors
+  (`host/decode_capture.py`) [H].
+* **Inter-frame interval:** 1.875095 s burst to burst on the logic analyzer, i.e. +95 µs per frame.
+  Most likely the per-transaction restart gap (about one 78 µs sample period lost to the
+  clock-divider reset, plus interrupt overhead). It could also be the analyzer's timebase (50 ppm);
+  the firmware's drift log, which measures against the ESP32 crystal, distinguishes the two. The
+  firmware trims 2 bits of bit sync whenever the accumulated drift exceeds 1.25 ms.
+* **Time sync:** on the first frames the display went from "Searching" to "IN NETWORK-PLS WAIT
+  1 HR"; within about 2 minutes it showed the correct local time (Eastern zone, `dst=false` →
+  UTC−5) [H].
+* **`~QT` reply** (PIC → display), inferred from 5 samples:
+  `<year−2000> <month> <day> <local hour> <minute> 00 00 <checksum> 01`, with checksum =
+  (0x2D + sum of the first seven bytes) & 0xFF. Before any time sync: `00 00 00 00 00 00 2D 01`.
+  Example: 2026-12-05 13:05 local → `1A 0C 05 0D 05 00 00 6A 01`.
