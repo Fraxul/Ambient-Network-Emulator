@@ -1,69 +1,69 @@
-#include <stdio.h>
-#include "sdkconfig.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "esp_chip_info.h"
-#include "esp_flash.h"
+#include "SelfTest.h"
+#include "ambient/BroadcastScheduler.h"
+#include "ambient/TimeSyncSource.h"
+#include "flex/FlexTransmitter.h"
+
 #include "driver/gpio.h"
+#include "esp_log.h"
 
-extern "C" void app_main(void) {
-  printf("Hello world!\n");
+#include <sys/time.h>
 
-  /* Print chip information */
-  esp_chip_info_t chip_info;
-  uint32_t flash_size;
-  esp_chip_info(&chip_info);
-  printf("This is %s chip with %d CPU core(s), WiFi%s%s, ",
-    CONFIG_IDF_TARGET,
-    chip_info.cores,
-    (chip_info.features & CHIP_FEATURE_BT) ? "/BT" : "",
-    (chip_info.features & CHIP_FEATURE_BLE) ? "/BLE" : "");
+namespace {
 
-  unsigned major_rev = chip_info.revision / 100;
-  unsigned minor_rev = chip_info.revision % 100;
-  printf("silicon revision v%d.%d, ", major_rev, minor_rev);
-  if (esp_flash_get_size(NULL, &flash_size) != ESP_OK) {
-    printf("Get flash size failed");
-    return;
-  }
+constexpr const char* kTag = "Main";
 
-  printf("%uMB %s flash\n", flash_size / (1024 * 1024),
-    (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+// Radio-module interface (see CLAUDE.md, "Electrical interface").
+constexpr gpio_num_t kAlarmOutPin = GPIO_NUM_18; // held low: high reports "radio VBAT low"
+constexpr gpio_num_t kFSKOut1Pin = GPIO_NUM_19;
+constexpr gpio_num_t kFSKOut2Pin = GPIO_NUM_20;
+// Debug outputs.
+constexpr gpio_num_t kFrameStrobePin = GPIO_NUM_15; // LED; toggles at every frame boundary
+constexpr gpio_num_t kSampleClockPin = GPIO_NUM_14; // PARLIO sample clock, 12.8 kHz
 
-  printf("Minimum free heap size: %d bytes\n", esp_get_minimum_free_heap_size());
+// Until NTP is added, the clock starts at a fixed time: 2026-12-05 18:00:00 UTC.
+constexpr time_t kBootUnixTime = 1796493600;
 
+TimeSyncSource s_timeSyncSource;
+BroadcastScheduler s_broadcastScheduler;
+FlexTransmitter s_transmitter;
 
-  // Dump initial GPIO config to stdout
-  // gpio_dump_io_configuration(stdout, SOC_GPIO_VALID_GPIO_MASK);
-
-  // GPIO config for LED pin
-
-  constexpr gpio_num_t kLedPin = (gpio_num_t) 15;
-  static constexpr gpio_config_t led_io_conf = {
-    .pin_bit_mask = (1 << kLedPin),
+void configureAlarmOut() {
+  const gpio_config_t alarmConfig = {
+    .pin_bit_mask = 1ull << kAlarmOutPin,
     .mode = GPIO_MODE_OUTPUT,
-    .pull_up_en = GPIO_PULLUP_ENABLE,
+    .pull_up_en = GPIO_PULLUP_DISABLE,
     .pull_down_en = GPIO_PULLDOWN_DISABLE,
     .intr_type = GPIO_INTR_DISABLE,
   };
-  gpio_config(&led_io_conf);
+  ESP_ERROR_CHECK(gpio_config(&alarmConfig));
+  gpio_set_level(kAlarmOutPin, 0);
+}
 
-  bool led_state = false;
+void setBootTime() {
+  const timeval bootTime = {.tv_sec = kBootUnixTime, .tv_usec = 0};
+  settimeofday(&bootTime, nullptr);
+  ESP_LOGI(kTag, "system clock set to 2026-12-05 18:00:00 UTC");
+}
 
-  while (true) {
-    printf("Tick: %u\n", xTaskGetTickCount());
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    gpio_set_level(kLedPin, led_state);
-    led_state = !led_state;
+} // namespace
+
+extern "C" void app_main(void) {
+  configureAlarmOut();
+  setBootTime();
+
+  if (!runSelfTest()) {
+    ESP_LOGE(kTag, "self-test failed; not transmitting");
+    return;
   }
 
-#if false
-  for (int i = 10; i >= 0; i--) {
-    printf("Restarting in %d seconds...\n", i);
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-  }
-  printf("Restarting now.\n");
-  fflush(stdout);
-  esp_restart();
-#endif
+  s_timeSyncSource.setDaylightSavingTime(false);
+  s_broadcastScheduler.addRecordSource(&s_timeSyncSource);
+
+  FlexTransmitter::Config config;
+  config.fskOut1Pin = kFSKOut1Pin;
+  config.fskOut2Pin = kFSKOut2Pin;
+  config.clockOutPin = kSampleClockPin;
+  config.frameStrobePin = kFrameStrobePin;
+  config.shouldInvertFSKOut1 = true;
+  ESP_ERROR_CHECK(s_transmitter.start(config, &s_broadcastScheduler));
 }

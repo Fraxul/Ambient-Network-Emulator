@@ -1,4 +1,14 @@
-idf_component_register(SRCS "app_main.cpp"
-                    INCLUDE_DIRS "")
-
-target_compile_options(${COMPONENT_LIB} PRIVATE "-Wno-format")
+idf_component_register(
+  SRCS
+    "app_main.cpp"
+    "SelfTest.cpp"
+    "ambient/AmbientRecords.cpp"
+    "ambient/BroadcastScheduler.cpp"
+    "ambient/TimeSyncSource.cpp"
+    "common/UTCDateTime.cpp"
+    "flex/FlexCodeword.cpp"
+    "flex/FlexFrameBuilder.cpp"
+    "flex/FlexFrameTime.cpp"
+    "flex/FlexTransmitter.cpp"
+  INCLUDE_DIRS "."
+  PRIV_REQUIRES esp_driver_gpio esp_driver_parlio esp_timer)
