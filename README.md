@@ -1,0 +1,49 @@
+# Ambient Network Emulator
+
+ESP32-C6 firmware that stands in for the FLEX pager receiver of an Ambient Flurry alarm clock and
+broadcasts the time (and, later, weather) the way the discontinued Ambient Information Network
+did. Protocol details: [docs/FLEX_generator_spec.md](docs/FLEX_generator_spec.md). Wiring:
+[CLAUDE.md](CLAUDE.md#electrical-interface).
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/flex/` | FLEX codewords (`FlexCodeword`), frame assembly (`FlexFrameBuilder`), frame timing on the UTC grid (`FlexFrameTime`), PARLIO transmitter (`FlexTransmitter`, ESP-only) |
+| `src/ambient/` | Ambient record encoders (`AmbientRecords`), per-frame message composition (`BroadcastScheduler`) from `IRecordSource`s such as `TimeSyncSource` |
+| `src/common/` | UTC calendar math, logging shim |
+| `src/SelfTest.cpp` | spec test vectors; runs at boot and on the host |
+| `host/` | host-side tests and bring-up tools |
+
+New payload types (weather) are added as further `IRecordSource`s registered with the
+`BroadcastScheduler` after the `TimeSyncSource`.
+
+## Building
+
+* Firmware: `pio run`, `pio run -t upload`, `pio device monitor`.
+* Host tests (MSVC): `host\build_and_test.cmd` builds everything except the transmitter, runs the
+  self-test, and compares generated frames bit-for-bit with `docs/tools/flex_gen.py`.
+
+## Outputs
+
+| GPIO | Signal |
+|---|---|
+| 19 | FSK Out 1: FLEX bitstream, 1600 bit/s, inverted (the PIC decodes D = NOT FSKO1) |
+| 20 | FSK Out 2: low |
+| 18 | Alarm Out: low |
+| 15 | debug: toggles at every frame boundary (LED) |
+| 14 | debug: PARLIO sample clock, 12.8 kHz (8 samples per bit) |
+
+## Bring-up checks
+
+1. Boot log shows `SelfTest: all N checks passed` and `stream started at cycle 0 frame …`.
+2. Logic analyzer on GPIO19/20/15/14:
+   * FSKO1 bit time 625 µs; FSKO2 stays low (if the data shows up on GPIO20 instead, the
+     PARLIO bit order within a sample is reversed).
+   * GPIO15 edges every 1.875 s; the gap between frames is visible as a pause in the GPIO14 clock.
+   * Export FSKO1 as CSV (time, level) and run `python -I host/decode_capture.py capture.csv`:
+     it prints each frame's interval, cycle/frame, codeword errors and decoded messages.
+3. The firmware logs drift statistics once a minute; frame-length corrections should keep the
+   drift within about ±1.3 ms.
+4. Flurry: watch the PIC's serial output (115200 8N1); after a `!T` its answers to the display's
+   `~QG`/`~QT` queries switch from zeros to the time.
