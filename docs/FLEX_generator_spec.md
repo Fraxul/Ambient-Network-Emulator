@@ -266,11 +266,15 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
 * **PARLIO:** 40 MHz XTAL / 3125 = 12.8 kHz, 8 samples per bit, 2 data lines (FSKO2 held at 0),
   one transaction per frame. A 16 MS/s logic-analyzer capture decodes with no BCH errors
   (`host/decode_capture.py`) [H].
-* **Inter-frame interval:** 1.875095 s burst to burst on the logic analyzer, i.e. +95 µs per frame.
-  Most likely the per-transaction restart gap (about one 78 µs sample period lost to the
-  clock-divider reset, plus interrupt overhead). It could also be the analyzer's timebase (50 ppm);
-  the firmware's drift log, which measures against the ESP32 crystal, distinguishes the two. The
-  firmware trims 2 bits of bit sync whenever the accumulated drift exceeds 1.25 ms.
+* **Inter-frame gap:** the firmware's own drift log (measured with esp_timer, which runs from
+  the same crystal as the PARLIO clock) shows the per-transaction restart gap is only
+  **≈3.5 µs per frame** (≈113 µs per minute). The drift correction trims 2 bits of bit sync when
+  the predicted drift exceeds 1.25 ms: one shortened frame every ≈11 minutes; drift stays within
+  0..+1.26 ms (including a ≈78 µs start offset) [H].
+* **Crystal vs logic analyzer:** the logic analyzer measures 1.875095 s burst to burst, i.e. the
+  ESP32 crystal and the analyzer's timebase differ by ≈49 ppm. Not yet known which one is off;
+  check with the oscilloscope on the 12.8 kHz sample clock (GPIO14), or with the clock error
+  against NTP once that is added. The bit-rate budget is ±100 ppm against the PIC's crystal.
 * **Time sync:** on the first frames the display went from "Searching" to "IN NETWORK-PLS WAIT
   1 HR"; within about 2 minutes it showed the correct local time (Eastern zone, `dst=false` →
   UTC−5) [H].
