@@ -290,6 +290,11 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
   three frames later. Step one way until the meter starts dropping below 3, note the trim,
   then do the same the other way. Set `kBitRateTrimPPM` to the midpoint (the emulated window is
   ≈380 ppm wide).
+  **Result (2026-12-06):** on this ESP32 and Flurry, the meter holds 3 bars from +50 to +150 ppm.
+  `kBitRateTrimPPM` = +100. The real window is only ≈100 ppm wide, much narrower than emulated,
+  so edge shape or sample-point offset on the real input probably eats into the margin. That
+  leaves ±50 ppm for crystal drift with temperature and age. If the meter ever flickers again,
+  sweep again, or cap the frame fill so data ends earlier in the frame [H].
 * **Time sync:** on the first frames the display went from "Searching" to "IN NETWORK-PLS WAIT
   1 HR"; within about 2 minutes it showed the correct local time (Eastern zone, `dst=false` →
   UTC−5) [H].
