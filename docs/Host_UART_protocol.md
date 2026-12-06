@@ -47,12 +47,38 @@ the PIC sends raw `_NO S/N_` and stops.
 | 1A | **time-zone index** (see `T`) |
 | 1B | receiver duty-cycle / type-enable mask (0x13E) [I] |
 | 1D | options: bit0 = PIC may sleep, bit1 = scheduled receiver power-down [I], bit2 = **°C** |
-| 1F | status: bits0–1 reception state 0–3, bit2 = RC5 level, bits3–5 signal/sync quality 0–3 [I], bit6 = receiver off, bit7 = RA3 mirror |
+| 1F | status: bits0–1 **reception quality 0–3** (the display's signal meter, see below) [C], bit2 = RC5 level, bits3–5 RAM 0x121, 0–3, meaning unknown [I], bit6 = receiver off, bit7 = RA3 mirror |
 | 21 | attention mask (enables RA3 per change-flag bit) |
 | 23 | change flags: b0 every 1.875 s tick, b1 reception state changed, b2 minute changed, b3 RC5 changed, b4 quality changed, b5 watched-city data updated, b6 receiver on/off changed, b7 new personal message |
 | 25–29 | TMR0/TMR1 snapshots at FLEX sync + capture count (clock calibration) [I] |
 | 35+3i, 36+3i | watch list i = 0…7: city index, interest mask over data types 0…6 |
 | 4D+2i | watch i "types updated" bits (host clears with `I`/`S`) |
+
+#### Reception quality (reg 0x1F bits 0–1, RAM 0x18B) [C]
+
+The display shows this as its signal meter (seen on hardware: `~QR 1F 01` → 0x0B = 3 bars, 0x09 = 1
+bar). It is not an RF measurement; it summarises the BCH results of the codewords decoded during the
+last frame:
+
+* Every codeword the PIC decodes (0x4B28) increments one of four counters, indexed by the BCH result
+  in 0x293 (FUN_314C): 0x3E = clean, 0x3F = 1 bit corrected, 0x40 = 2 bits corrected,
+  0x41 = uncorrectable.
+* On each 1.875 s Timer1 frame tick (0x14BC, from 0x4B86) the counters set 0x18B and are cleared:
+  * not tracking (0x11F.3 clear) → 0
+  * any codeword with 2 corrected bits or uncorrectable → 1
+  * otherwise any with 1 corrected bit → 2
+  * otherwise any clean codeword → 3
+  * no codewords decoded → unchanged
+* 0x2C26 copies 0x18B into reg 0x1F bits 0–1 when it differs from its shadow 0x117. It then sets
+  change-flag bit 1 (reg 0x23).
+
+So **one bad codeword in a frame drops the meter to 1 for that frame**. The PIC decodes only up to the
+last word it needs: block 0 alone for an empty or time-sync frame, up to ten blocks for a full weather
+frame. With error-free frames the meter stays at 3. On the emulated firmware, frames that only fill
+block 0 read 3, and a full frame reads 3 only between ≈−155 and +225 ppm of bit-clock error
+(outside that it reads 1–2), the same margin found in the FLEX_generator_spec.md clock test. A meter
+that flickers only while long weather frames are being sent therefore means bit errors late in the
+frame, most likely from bit-clock error against the PIC's crystal.
 
 Data types for the watch list: 0 forecast record (A/D/E/F), 1 current temperature (B), 2 second
 temperature (K/N), 3 city name (J) [I], 4 `H` table, 5 `G` table, 6 `I` flags.
