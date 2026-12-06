@@ -1,0 +1,9 @@
+## IDF Component Manager manifest for the main component.
+dependencies:
+  idf:
+    version: ">=6.0"
+  # JSON for the configuration web API (and, later, weather-service responses); IDF 6 no longer
+  # ships cJSON in the framework.
+  espressif/cjson: "^1.7.19"
+  # flurry-xxxx.local on the client network.
+  espressif/mdns: "^1.4.0"

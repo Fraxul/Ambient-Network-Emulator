@@ -5,6 +5,10 @@
 #include "ambient/WeatherBroadcastSource.h"
 #include "ambient/WeatherTable.h"
 #include "flex/FlexTransmitter.h"
+#include "net/CaptiveDNSServer.h"
+#include "net/SettingsStore.h"
+#include "net/WebServer.h"
+#include "net/WiFiManager.h"
 
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
@@ -51,6 +55,10 @@ WeatherTable s_weatherTable;
 WeatherBroadcastSource s_weatherSource(&s_weatherTable);
 BroadcastScheduler s_broadcastScheduler;
 FlexTransmitter s_transmitter;
+SettingsStore s_settingsStore;
+WiFiManager s_wifiManager(&s_settingsStore);
+WebServer s_webServer(&s_settingsStore, &s_wifiManager);
+CaptiveDNSServer s_captiveDNSServer;
 
 void configureAlarmOut() {
   const gpio_config_t alarmConfig = {
@@ -140,6 +148,21 @@ void setBootTime() {
   ESP_LOGI(kTag, "system clock set to 2026-12-05 18:00:00 UTC");
 }
 
+// Settings, Wi-Fi (client network and setup portal), and the configuration web server. A failure
+// here is logged but doesn't stop the broadcast.
+void startNetworking() {
+  if (s_settingsStore.load() != ESP_OK)
+    ESP_LOGE(kTag, "loading settings failed; using defaults");
+  if (s_wifiManager.start() != ESP_OK) {
+    ESP_LOGE(kTag, "Wi-Fi start failed; no network");
+    return;
+  }
+  if (s_captiveDNSServer.start(s_wifiManager.portalAddress()) != ESP_OK)
+    ESP_LOGE(kTag, "captive-portal DNS server start failed");
+  if (s_webServer.start() != ESP_OK)
+    ESP_LOGE(kTag, "web server start failed");
+}
+
 } // namespace
 
 extern "C" void app_main(void) {
@@ -168,6 +191,8 @@ extern "C" void app_main(void) {
   config.shouldInvertFSKOut1 = true;
   config.bitRateTrimPPM = kBitRateTrimPPM;
   ESP_ERROR_CHECK(s_transmitter.start(config, &s_broadcastScheduler));
+
+  startNetworking();
 
   xTaskCreate(runConsole, "Console", kConsoleTaskStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr);
   ESP_LOGI(kTag, "console: '+'/'-' trim +-%" PRId32 " ppm, ']'/'[' +-%" PRId32 " ppm, '0' reset, '?' show", kTrimSmallStepPPM, kTrimLargeStepPPM);

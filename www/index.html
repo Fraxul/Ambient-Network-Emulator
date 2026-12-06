@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Flurry setup</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Flurry setup</h1>
+    <p id="device-name" class="subtle"></p>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="wifi-heading">
+      <div class="card-heading">
+        <h2 id="wifi-heading">Wi-Fi</h2>
+        <button type="button" id="rescan" class="link-button">Scan again</button>
+      </div>
+      <p id="station-summary" class="summary"></p>
+
+      <form id="wifi-form" autocomplete="off">
+        <div id="network-list" class="network-list" role="radiogroup" aria-label="Networks"></div>
+        <p id="scan-message" class="subtle"></p>
+
+        <div id="ssid-field" class="field hidden">
+          <label for="ssid">Network name</label>
+          <input id="ssid" name="ssid" maxlength="32" autocapitalize="none" spellcheck="false">
+        </div>
+
+        <div id="password-field" class="field hidden">
+          <label for="password">Password</label>
+          <div class="password-row">
+            <input id="password" name="password" type="password" maxlength="64" autocapitalize="none" spellcheck="false">
+            <button type="button" id="toggle-password" class="link-button">Show</button>
+          </div>
+        </div>
+
+        <button type="submit" id="connect" disabled>Connect</button>
+        <p id="wifi-message" class="message" role="status"></p>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="services-heading">
+      <h2 id="services-heading">Time and location</h2>
+      <form id="settings-form" autocomplete="off">
+        <div class="field">
+          <label for="ntp-server">NTP server</label>
+          <input id="ntp-server" name="ntpServer" maxlength="253" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="latitude">Latitude</label>
+            <input id="latitude" name="latitude" type="number" step="any" min="-90" max="90" inputmode="decimal" required>
+          </div>
+          <div class="field">
+            <label for="longitude">Longitude</label>
+            <input id="longitude" name="longitude" type="number" step="any" min="-180" max="180" inputmode="decimal" required>
+          </div>
+        </div>
+        <p class="subtle">Decimal degrees; north and east are positive.</p>
+        <button type="submit" id="save-settings">Save</button>
+        <p id="settings-message" class="message" role="status"></p>
+      </form>
+    </section>
+  </main>
+
+  <footer id="footer" class="subtle"></footer>
+
+  <template id="network-template">
+    <label class="network">
+      <input type="radio" name="network">
+      <span class="network-name"></span>
+      <svg class="lock" viewBox="0 0 16 16" aria-label="Secured" role="img"><path d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2z"/></svg>
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    </label>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>

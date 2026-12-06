@@ -1,0 +1,182 @@
+"""Serves www/ with a simulated device API, for working on the web UI without flashing.
+
+Usage: python -I host/mock_web_server.py [--port 8000] [--portal | --client]
+
+Then open http://localhost:8000/. The API follows src/net/WebServer.h:
+- the scan takes two seconds and returns a fixed list of networks;
+- POST /api/wifi takes three seconds; a password starting with "wrong" fails, anything else succeeds and is
+  saved;
+- --client pretends the page was loaded from the home network instead of the portal.
+"""
+
+import argparse
+import json
+import mimetypes
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "www")
+SCAN_SECONDS = 2.0
+ATTEMPT_SECONDS = 3.0
+
+NETWORKS = [
+    {"ssid": "HomeNet", "rssi": -48, "channel": 6, "isSecure": True},
+    {"ssid": "HomeNet-Guest", "rssi": -61, "channel": 6, "isSecure": False},
+    {"ssid": "NETGEAR42", "rssi": -72, "channel": 11, "isSecure": True},
+    {"ssid": "xfinitywifi", "rssi": -80, "channel": 1, "isSecure": False},
+    {"ssid": "A network with a really quite long name", "rssi": -86, "channel": 3, "isSecure": True},
+]
+
+
+class Device:
+    def __init__(self, is_portal_request):
+        self.lock = threading.Lock()
+        self.started_at = time.monotonic()
+        self.is_portal_request = is_portal_request
+        self.settings = {"wifiSSID": "", "wifiPassword": "", "ntpServer": "pool.ntp.org", "latitude": 0.0, "longitude": 0.0}
+        self.station = {"state": "unconfigured", "ssid": ""}
+        self.attempt = {"result": "none", "ssid": "", "message": ""}
+        self.scan_done_at = self.started_at + SCAN_SECONDS
+        self.attempt_done_at = None
+        self.attempt_password = ""
+
+    def update(self):
+        now = time.monotonic()
+        if self.attempt_done_at is not None and now >= self.attempt_done_at:
+            self.attempt_done_at = None
+            ssid = self.attempt["ssid"]
+            if self.attempt_password.startswith("wrong"):
+                self.attempt.update(result="failed", message="Authentication failed; check the password.")
+                saved = self.settings["wifiSSID"]
+                self.station = {"state": "connected", "ssid": saved, "address": "192.168.1.57", "rssi": -52} if saved else {"state": "unconfigured", "ssid": ""}
+            else:
+                self.settings["wifiSSID"] = ssid
+                self.settings["wifiPassword"] = self.attempt_password
+                self.station = {"state": "connected", "ssid": ssid, "address": "192.168.1.57", "rssi": -52}
+                self.attempt.update(result="succeeded", message="Connected as 192.168.1.57. Settings saved.")
+
+    def status(self):
+        return {
+            "deviceName": "Flurry-3A7F",
+            "hostname": "flurry-3a7f",
+            "firmwareVersion": "mock",
+            "uptimeSeconds": int(time.monotonic() - self.started_at),
+            "isPortalRequest": self.is_portal_request,
+            "portal": {"isActive": True, "ssid": "Flurry-3A7F", "address": "192.168.71.1", "clientCount": 1},
+            "station": dict(self.station),
+            "attempt": dict(self.attempt),
+        }
+
+    def public_settings(self):
+        settings = {key: value for key, value in self.settings.items() if key != "wifiPassword"}
+        settings["hasWiFiPassword"] = self.settings["wifiPassword"] != ""
+        return settings
+
+
+class Handler(BaseHTTPRequestHandler):
+    device = None
+
+    def log_message(self, format, *args):
+        print("%s %s" % (self.command, self.path))
+
+    def send_json(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            body = json.loads(self.rfile.read(length))
+        except ValueError:
+            return None
+        return body if isinstance(body, dict) else None
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        device = self.device
+        with device.lock:
+            device.update()
+            if path == "/api/status":
+                return self.send_json(device.status())
+            if path == "/api/settings":
+                return self.send_json(device.public_settings())
+            if path == "/api/scan":
+                is_scanning = time.monotonic() < device.scan_done_at
+                return self.send_json({"isScanning": is_scanning, "networks": [] if is_scanning and device.scan_done_at - device.started_at <= SCAN_SECONDS else NETWORKS})
+        if path == "/":
+            path = "/index.html"
+        file_path = os.path.normpath(os.path.join(WWW_DIR, path.lstrip("/")))
+        if not file_path.startswith(os.path.normpath(WWW_DIR)) or not os.path.isfile(file_path):
+            self.send_error(404)
+            return
+        with open(file_path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(file_path)[0] or "application/octet-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        device = self.device
+        with device.lock:
+            device.update()
+            if path == "/api/scan":
+                device.scan_done_at = time.monotonic() + SCAN_SECONDS
+                return self.send_json({"isScanning": True}, 202)
+            body = self.read_json()
+            if body is None:
+                return self.send_json({"error": "The request body is not a JSON object."}, 400)
+            if path == "/api/settings":
+                if "ntpServer" in body:
+                    if not isinstance(body["ntpServer"], str) or not body["ntpServer"].strip():
+                        return self.send_json({"error": "The NTP server must be a host name or IP address."}, 400)
+                    device.settings["ntpServer"] = body["ntpServer"].strip()
+                for key, limit in (("latitude", 90), ("longitude", 180)):
+                    if key in body:
+                        value = body[key]
+                        if not isinstance(value, (int, float)) or abs(value) > limit:
+                            return self.send_json({"error": f"{key.title()} must be a number from -{limit} to {limit}."}, 400)
+                        device.settings[key] = round(value, 6)
+                return self.send_json(device.public_settings())
+            if path == "/api/wifi":
+                ssid = body.get("ssid")
+                if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32:
+                    return self.send_json({"error": "The network name must be 1 to 32 bytes long."}, 400)
+                password = body.get("password")
+                if password is None:
+                    password = device.settings["wifiPassword"] if ssid == device.settings["wifiSSID"] else ""
+                if password and not 8 <= len(password) <= 64:
+                    return self.send_json({"error": "The password must be 8 to 63 characters (or 64 hex digits), or empty for an open network."}, 400)
+                device.attempt = {"result": "pending", "ssid": ssid, "message": "Connecting…"}
+                device.attempt_password = password
+                device.attempt_done_at = time.monotonic() + ATTEMPT_SECONDS
+                device.station = {"state": "connecting", "ssid": ssid}
+                return self.send_json({"result": "pending"}, 202)
+        self.send_error(404)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser.add_argument("--port", type=int, default=8000)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--portal", action="store_true", help="page loaded from the setup portal (default)")
+    mode.add_argument("--client", action="store_true", help="page loaded from the home network")
+    args = parser.parse_args()
+    Handler.device = Device(is_portal_request=not args.client)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"Serving {os.path.normpath(WWW_DIR)} on http://localhost:{args.port}/")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

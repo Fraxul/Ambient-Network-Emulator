@@ -1,3 +1,9 @@
+# The web UI in www/ is packed into a generated source file (tools/pack_www.py). Under PlatformIO,
+# which never runs CMake custom commands, tools/pio_pack_www.py generates it before every build;
+# the custom command at the end does the same for idf.py builds.
+set(WWW_DIR "${CMAKE_SOURCE_DIR}/www")
+set(WEB_ASSETS_SOURCE "${CMAKE_BINARY_DIR}/generated/WebAssets.cpp")
+
 idf_component_register(
   SRCS
     "app_main.cpp"
@@ -14,5 +20,35 @@ idf_component_register(
     "flex/FlexFrameTime.cpp"
     "flex/FlexSampleEncoder.cpp"
     "flex/FlexTransmitter.cpp"
+    "net/CaptiveDNSResponder.cpp"
+    "net/CaptiveDNSServer.cpp"
+    "net/SettingsStore.cpp"
+    "net/WebServer.cpp"
+    "net/WiFiManager.cpp"
+    "${WEB_ASSETS_SOURCE}"
   INCLUDE_DIRS "."
-  PRIV_REQUIRES esp_driver_gpio esp_driver_parlio esp_driver_usb_serial_jtag esp_timer vfs)
+  PRIV_REQUIRES
+    esp_app_format
+    esp_driver_gpio
+    esp_driver_parlio
+    esp_driver_usb_serial_jtag
+    esp_event
+    esp_http_server
+    esp_netif
+    esp_timer
+    esp_wifi
+    lwip
+    nvs_flash
+    vfs)
+
+# Not during ESP-IDF's early requirements scan, which runs this file in CMake script mode.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+  file(GLOB_RECURSE WWW_FILES CONFIGURE_DEPENDS "${WWW_DIR}/*")
+  idf_build_get_property(python PYTHON)
+  add_custom_command(
+    OUTPUT "${WEB_ASSETS_SOURCE}"
+    COMMAND "${python}" "${CMAKE_SOURCE_DIR}/tools/pack_www.py" "${WWW_DIR}" "${WEB_ASSETS_SOURCE}"
+    DEPENDS ${WWW_FILES} "${CMAKE_SOURCE_DIR}/tools/pack_www.py"
+    COMMENT "Packing www/"
+    VERBATIM)
+endif()

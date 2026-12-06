@@ -8,7 +8,10 @@
 #include "flex/FlexFrameBuilder.h"
 #include "flex/FlexFrameTime.h"
 #include "flex/FlexSampleEncoder.h"
+#include "net/CaptiveDNSResponder.h"
 
+#include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cstring>
 #include <string>
@@ -286,6 +289,53 @@ void checkConditionCodes(Checker& checker) {
     checker.check(AmbientRecords::conditionCode(vector.condition) == vector.code, vector.description);
 }
 
+// Captive-portal DNS answers, for a query like the ones phones send: captive.apple.com, type A,
+// recursion desired, with an EDNS OPT record (which the response drops).
+void checkCaptiveDNS(Checker& checker) {
+  const uint8_t portalAddressBytes[4] = {192, 168, 4, 1};
+  uint32_t portalAddress = 0;
+  std::memcpy(&portalAddress, portalAddressBytes, 4); // network byte order
+  // clang-format off
+  const std::vector<uint8_t> query = {
+    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,             // header
+    7, 'c', 'a', 'p', 't', 'i', 'v', 'e', 5, 'a', 'p', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, // name
+    0x00, 0x01, 0x00, 0x01,                                                             // A, IN
+    0x00, 0x00, 0x29, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,                   // OPT
+  };
+  const std::vector<uint8_t> expectedAnswer = {
+    0x12, 0x34, 0x85, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+    7, 'c', 'a', 'p', 't', 'i', 'v', 'e', 5, 'a', 'p', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0,
+    0x00, 0x01, 0x00, 0x01,
+    0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x04, 192, 168, 4, 1, // answer
+  };
+  // clang-format on
+  constexpr size_t kQuestionEnd = 35;
+  std::array<uint8_t, CaptiveDNSResponder::kMaxMessageBytes> response{};
+  const auto respond = [&](const std::vector<uint8_t>& message, size_t length) {
+    return CaptiveDNSResponder::buildResponse(message.data(), length, portalAddress, response.data(), response.size());
+  };
+
+  size_t length = respond(query, query.size());
+  checker.check(length == expectedAnswer.size() && std::equal(expectedAnswer.begin(), expectedAnswer.end(), response.begin()), "DNS: A query answered with the portal address");
+
+  std::vector<uint8_t> aaaaQuery = query;
+  aaaaQuery[kQuestionEnd - 3] = 28; // type AAAA
+  length = respond(aaaaQuery, aaaaQuery.size());
+  checker.check(length == kQuestionEnd && response[3] == 0x80 && response[7] == 0, "DNS: AAAA query gets an empty answer");
+
+  std::vector<uint8_t> responseMessage = query;
+  responseMessage[2] |= 0x80;
+  checker.check(respond(responseMessage, responseMessage.size()) == 0, "DNS: responses are ignored");
+
+  length = respond(query, 20);
+  checker.check(length == 12 && response[3] == 0x81 && response[5] == 0, "DNS: truncated name gets a format error");
+
+  std::vector<uint8_t> statusQuery = query;
+  statusQuery[2] = 0x10; // opcode 2 (status)
+  length = respond(statusQuery, statusQuery.size());
+  checker.check(length == 12 && response[3] == 0x84, "DNS: other opcodes are not implemented");
+}
+
 } // namespace
 
 bool runSelfTest() {
@@ -296,6 +346,7 @@ bool runSelfTest() {
   checkSampleEncoder(checker);
   checkWeatherRecords(checker);
   checkConditionCodes(checker);
+  checkCaptiveDNS(checker);
   if (checker.hasPassed())
     LOG_INFO(kTag, "all %u checks passed", static_cast<unsigned>(checker.checkCount()));
   else

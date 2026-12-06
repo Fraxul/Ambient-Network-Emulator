@@ -29,7 +29,8 @@ set SOURCES=^
   "%ROOT%\src\ambient\SyntheticWeather.cpp" ^
   "%ROOT%\src\ambient\TimeSyncSource.cpp" ^
   "%ROOT%\src\ambient\WeatherBroadcastSource.cpp" ^
-  "%ROOT%\src\ambient\WeatherTable.cpp"
+  "%ROOT%\src\ambient\WeatherTable.cpp" ^
+  "%ROOT%\src\net\CaptiveDNSResponder.cpp"
 
 cl /nologo /std:c++17 /EHsc /W4 /WX /permissive- /Zc:preprocessor /utf-8 /I "%ROOT%\src" /Fo"%OUT%\\" /Fe"%OUT%\HostTest.exe" %SOURCES% || exit /b 1
 

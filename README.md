@@ -11,8 +11,11 @@ did. Protocol details: [docs/FLEX_generator_spec.md](docs/FLEX_generator_spec.md
 | `src/flex/` | FLEX codewords (`FlexCodeword`), frame assembly (`FlexFrameBuilder`), frame timing on the UTC grid (`FlexFrameTime`), PARLIO transmitter (`FlexTransmitter`, ESP-only) |
 | `src/ambient/` | Ambient record encoders (`AmbientRecords`), per-frame message composition (`BroadcastScheduler`) from `IRecordSource`s (`TimeSyncSource`, `WeatherBroadcastSource`), city weather model and store (`CityWeather`, `WeatherTable`), bring-up test pattern (`SyntheticWeather`) |
 | `src/common/` | UTC calendar math, logging shim |
+| `src/net/` | settings in NVS (`SettingsStore`), Wi-Fi client and setup portal (`WiFiManager`), captive-portal DNS (`CaptiveDNSServer`, `CaptiveDNSResponder`), configuration web server and JSON API (`WebServer`) |
+| `www/` | the configuration web page; packed into the firmware at build time by `tools/pack_www.py` |
 | `src/SelfTest.cpp` | spec test vectors; runs at boot and on the host |
-| `host/` | host-side tests and bring-up tools; `simulate_weather.py` streams the generated frames into the emulated PIC and checks its `~QW` replies |
+| `host/` | host-side tests and bring-up tools; `simulate_weather.py` streams the generated frames into the emulated PIC and checks its `~QW` replies; `mock_web_server.py` serves `www/` with a simulated device API |
+| `tools/` | build-time scripts |
 
 Weather is produced into the `WeatherTable` (for now by `SyntheticWeather`) and broadcast
 independently by `WeatherBroadcastSource`, which cycles through every city's records.
@@ -22,6 +25,30 @@ independently by `WeatherBroadcastSource`, which cycles through every city's rec
 * Firmware: `pio run`, `pio run -t upload`, `pio device monitor`.
 * Host tests (MSVC): `host\build_and_test.cmd` builds everything except the transmitter, runs the
   self-test, and compares generated frames bit-for-bit with `docs/tools/flex_gen.py`.
+* Web UI: edit files in `www/`. Every `pio run` repacks them into
+  `.pio/build/<env>/generated/WebAssets.cpp` (gzipped, with ETags); the file is rewritten, and
+  recompiled, only when something in `www/` changed. To work on the page without flashing, run
+  `python -I host/mock_web_server.py` and open http://localhost:8000/.
+* Flash layout (`partitions.csv`): two 1.75 MB OTA app slots. NVS sits where ESP-IDF's default
+  table put it, so settings survive reflashing; only `pio run -t erase` clears them.
+
+## Network setup
+
+At boot the device opens an open Wi-Fi network named `Flurry-XXXX` (the last four hex digits of
+its MAC address). Joining it from a phone or computer pops up the setup page, where you pick the
+home network and set the NTP server and location. The setup network stays up for at least five
+minutes, and until the device has joined the home network and no one has been connected to the
+setup network for 30 seconds. It reopens if the home network has been unreachable for five
+minutes.
+
+On the home network the same page is at `http://flurry-xxxx.local/` or the device's IP address
+(shown on the page after connecting, and in the serial log).
+
+How the pop-up works: the setup network's DNS server answers every name with the device's own
+address (192.168.71.1), and the web server redirects any request for another host there. So the
+connectivity checks that iOS/macOS (`captive.apple.com`), Android (`connectivitycheck.gstatic.com`),
+and Windows (`www.msftconnecttest.com`) make on joining a network get the setup page instead of
+their expected answer, and the system shows it as a sign-in page.
 
 ## Formatting
 
@@ -70,3 +97,5 @@ warns if that copy is not version 23 (other major versions format differently).
    drift within about ±1.3 ms.
 4. Flurry: watch the PIC's serial output (115200 8N1); after a `!T` its answers to the display's
    `~QG`/`~QT` queries switch from zeros to the time.
+5. Network: the boot log shows `WiFi: portal "Flurry-XXXX" open at http://192.168.71.1/`, then
+   `scan found N networks`; once a home network is configured, `station connected to "…" as …`.

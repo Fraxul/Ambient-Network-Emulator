@@ -4,3 +4,14 @@
 
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# Two OTA app slots; nvs stays where the default table put it (see partitions.csv).
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Sockets: the web server (10 clients plus its listen and control sockets), the captive-portal DNS
+# server, and mDNS.
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# mDNS's debug console commands would pull in the console component.
+# CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
