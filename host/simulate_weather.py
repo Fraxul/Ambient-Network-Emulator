@@ -3,7 +3,7 @@
 usage: python -I host/simulate_weather.py <path to HostTest.exe> [--frames=N] [--scenario=K]
 
 For each scenario (a UTC start time), `HostTest dump-weather` produces the frames the firmware would
-transmit (time sync + the synthetic weather test pattern, see src/ambient/SyntheticWeather.h).
+transmit (time sync + the condition-survey test pattern, see src/ambient/SyntheticWeather.h).
 They are streamed into the real PIC firmware running in docs/tools/pic18emu.py; afterwards the
 PIC is queried like the display does (`~QW c`) and every field is checked against the pattern.
 
@@ -88,8 +88,6 @@ def expected_city(c: int):
         today_code = later_code = 0xFF
         name = f"{c:03d}"
     pollen = c % 4 == 1
-    if pollen:
-        name += " POL"
     return {
         "current": min(c, 126),
         "second": 0,

@@ -7,7 +7,7 @@
 //                                                     given time: "<frameIndex> <hex D-space bits>
 //                                                     <message>"
 //   HostTest dump-weather <unixSeconds> <frameCount>  same, with the weather source broadcasting
-//                                                     the synthetic test pattern (forecasts
+//                                                     the condition-survey test pattern (forecasts
 //                                                     starting on the US Eastern date of the start
 //                                                     time)
 //   HostTest records                                  encode records described on stdin, one per
@@ -55,7 +55,7 @@ int32_t dumpFrames(int64_t unixSeconds, int64_t frameCount, DumpContent content)
   BroadcastScheduler scheduler;
   scheduler.addRecordSource(&timeSyncSource);
   if (content == DumpContent::kTimeAndWeather) {
-    SyntheticWeather::fillTestPattern(weatherTable, SyntheticWeather::localUnixDay(firstFrame.startUnixMs() / 1000, SyntheticWeather::kTestPatternUTCOffsetHours));
+    SyntheticWeather::fillTestPattern(weatherTable, SyntheticWeather::TestPattern::kConditionSurvey, SyntheticWeather::localUnixDay(firstFrame.startUnixMs() / 1000, SyntheticWeather::kTestPatternUTCOffsetHours));
     scheduler.addRecordSource(&weatherSource);
   }
 

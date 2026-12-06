@@ -323,11 +323,15 @@ one block of cities at a time):
   `AmbientRecords::conditionCode(WeatherCondition)`.
 * **Today's icon** comes from day 0's condition code; the current condition code (rec[0]) is not
   shown [H].
-* **High-pollen icon:** driven by the `I` flags. Of the four combinations (first, second) only
-  (0, 1) shows the icon; (0, 0), (1, 0) and (1, 1) don't [H]. Sweeping H (0–21), the current
-  condition code (0–21), K (79–100 °F) and wind speed (0–21) changed nothing [H]. Not yet
-  explained: the first pattern showed the icon on city 1, flags (0, 0) (perhaps a state left over
-  before the first `I` record arrived).
-* **Fields with no visible effect:** current condition code, `K`, `G` (the wind icon is part of
-  the condition code instead) and `H` [H].
+* **High-pollen icon:** not yet understood. Observations (flags = `I` record first, second):
+  * pattern 2, with H 1, K 99 °F, wind 1 NNE: only flags (0, 1) show the icon; (0, 0), (1, 0),
+    (1, 1) don't; with flags (1, 0), sweeping H 0–21, the current condition code 0–21, K 79–100 °F
+    and wind speed 0–21 never shows it;
+  * pattern 3, with H 0, K 0 °F, wind 0 calm: every city shows it, flags (0, 0) and (0, 1) alike;
+  * pattern 1: shown on city 1 (flags 00, H 0, K 100, wind 0 N) and city 11 (flags 01, H 10, K 90,
+    wind 10 SW), not reported on cities 3, 7, 15 (flags 01) nor 5, 9, 13, 17 (flags 00).
+  So with the first flag clear, something among H, K and wind also matters. The pollen experiment
+  pattern (`SyntheticWeather::TestPattern::kPollenExperiment`) varies them one at a time.
+* **Fields with no visible effect:** current condition code (not shown as an icon); `G` (the wind
+  icon is part of the condition code instead). `H` and `K` are not shown directly [H].
 * **Reception:** city 34 once showed an invalid temperature that was corrected on a later pass.

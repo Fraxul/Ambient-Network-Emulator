@@ -173,12 +173,10 @@ uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondF
   return (first << 2) | second;
 }
 
-uint32_t pollenValue(std::optional<bool> isPollenHigh) {
-  // The display shows the icon only for first flag 0, second flag 1 (seen on hardware: 00, 10 and
-  // 11 show nothing).
-  if (!isPollenHigh)
+uint32_t pollenValue(const std::optional<PollenFlags>& flags) {
+  if (!flags)
     return iRecordValue(std::nullopt, std::nullopt);
-  return iRecordValue(false, *isPollenHigh);
+  return iRecordValue(flags->first, flags->second);
 }
 
 uint8_t conditionCode(const WeatherCondition& condition) {
