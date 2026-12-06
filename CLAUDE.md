@@ -2,23 +2,6 @@
 
 ESP32-based emulator for a FLEX pager module that once received weather and time synchronization from the now-discontinued Ambient Information Network. The emulator replaces the pager module and generates FLEX frames containing information pulled from public weather APIs and NTP time synchronization.
 
-
-## Electrical interface
-
-| Radio-module pin | ESP32 pin | Direction (ESP32-centric) | Semantics |
-|---|---|---|---|
-| **[1]** Alarm Out | GPIO18 | output | hold **low** (high = "radio VBAT < 1.05 V", reported to the display) |
-| **[2]** FSK Out 1 (FSKO1) | GPIO19 | **output** | FLEX bitstream |
-| **[3]** FSK Out 2 (FSKO2) | GPIO20 | output | hold **low** (only used in 4-level modes) |
-| **[4]** QC1/QC2 | Not connected | input | slicer quick-charge request; ignore |
-| **[5]** VBAT | Not connected | | Radio chip 1.5v power supply |
-| **[6]** FIL VAR | Not connected | input | 1 = 1600 sym/s filter; ignore |
-| **[7]** VIO  | 3.3v | | I/O 3.3v supply |
-| **[8]** N/C  | | | |
-| **[9]** Battery Saving Control | Not connected | input | high = PIC/host wants to receive; may be used to gate transmission/power, or ignored |
-| **[10]** GND | GND | | common ground required |
-
-
 ## Code Style
 
 Naming conventions are adapted from [WebKit](https://webkit.org/code-style-guidelines/). The existing codebase does not follow these rules exactly, but new code should. Inconsistencies in legacy code should be fixed when the surrounding code is touched.

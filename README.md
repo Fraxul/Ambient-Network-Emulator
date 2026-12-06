@@ -2,8 +2,7 @@
 
 ESP32-C6 firmware that stands in for the FLEX pager receiver of an Ambient Flurry alarm clock and
 broadcasts the time (and, later, weather) the way the discontinued Ambient Information Network
-did. Protocol details: [docs/FLEX_generator_spec.md](docs/FLEX_generator_spec.md). Wiring:
-[CLAUDE.md](CLAUDE.md#electrical-interface).
+did. Protocol details: [docs/FLEX_generator_spec.md](docs/FLEX_generator_spec.md).
 
 ## Layout
 
@@ -41,6 +40,22 @@ warns if that copy is not version 23 (other major versions format differently).
 | 18 | Alarm Out: low |
 | 15 | debug: toggles at every frame boundary (LED) |
 | 14 | debug: PARLIO sample clock, 12.8 kHz (8 samples per bit) |
+
+
+## Electrical interface
+
+| Radio-module pin | ESP32 pin | Direction (ESP32-centric) | Semantics |
+|---|---|---|---|
+| **[1]** Alarm Out | GPIO18 | output | hold **low** (high = "radio VBAT < 1.05 V", reported to the display) |
+| **[2]** FSK Out 1 (FSKO1) | GPIO19 | **output** | FLEX bitstream |
+| **[3]** FSK Out 2 (FSKO2) | GPIO20 | output | hold **low** (only used in 4-level modes) |
+| **[4]** QC1/QC2 | Not connected | input | slicer quick-charge request; ignore |
+| **[5]** VBAT | Not connected | | Radio chip 1.5v power supply |
+| **[6]** FIL VAR | Not connected | input | 1 = 1600 sym/s filter; ignore |
+| **[7]** VIO  | | | Radio chip 3.3v I/O supply (for pull-ups on Alarm Out, FSKO1, FSKO2) |
+| **[8]** N/C  | | | |
+| **[9]** Battery Saving Control | Not connected | input | high = PIC/host wants to receive; may be used to gate transmission/power, or ignored |
+| **[10]** GND | GND | | common ground required |
 
 ## Bring-up checks
 
