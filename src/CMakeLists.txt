@@ -12,6 +12,7 @@ idf_component_register(
     "flex/FlexCodeword.cpp"
     "flex/FlexFrameBuilder.cpp"
     "flex/FlexFrameTime.cpp"
+    "flex/FlexSampleEncoder.cpp"
     "flex/FlexTransmitter.cpp"
   INCLUDE_DIRS "."
   PRIV_REQUIRES esp_driver_gpio esp_driver_parlio esp_timer)

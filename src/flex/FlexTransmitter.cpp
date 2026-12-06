@@ -1,10 +1,13 @@
 #include "flex/FlexTransmitter.h"
 
+#include "flex/FlexSampleEncoder.h"
+
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <sys/time.h>
 
@@ -12,32 +15,16 @@ namespace {
 
 constexpr const char* kTag = "FlexTX";
 
-constexpr uint32_t kBitRateHz = 1600;
-constexpr uint32_t kSamplesPerBit = 8;
-constexpr uint32_t kSampleRateHz = kBitRateHz * kSamplesPerBit; // 40 MHz XTAL / 3125
-constexpr size_t kDataWidth = 2;
-constexpr size_t kBytesPerBit = kSamplesPerBit * kDataWidth / 8;
-static_assert(kBytesPerBit * 8 == kSamplesPerBit * kDataWidth, "a FLEX bit must fill whole bytes");
-
-// Sample with FSK Out 1 (data line 0) high and FSK Out 2 (data line 1) low is 0b01; a byte holds
-// four identical samples, so the pattern is independent of the bit pack order.
-constexpr uint8_t kFSKOut1HighByte = 0x55;
-
-// Frame length adjustment step. The C6's PARLIO counts transaction length in bytes and the
-// driver warns about lengths that are not a multiple of 32 bits; 2 FLEX bits = 16 samples = 32
-// bits. The step must be an even number of bits to keep the 1010 bit-sync pattern in phase.
-constexpr uint32_t kAdjustStepBits = 2;
-constexpr size_t kAdjustStepBytes = kAdjustStepBits * kBytesPerBit;
-constexpr int64_t kAdjustStepUs = int64_t{kAdjustStepBits} * 1000000 / kBitRateHz;
-static_assert(kAdjustStepBits % 2 == 0, "step must keep the bit-sync pattern in phase");
-static_assert((kAdjustStepBytes * 8) % 32 == 0, "step must keep the payload a multiple of 32 bits");
-static_assert((FlexFrameBuilder::kBitsPerFrame * kBytesPerBit * 8) % 32 == 0, "frame payload must be a multiple of 32 bits");
-
-// Buffer layout: [extension: kAdjustStepBits of bit sync][3000-bit frame]. A normal frame is
-// sent from the end of the extension; a lengthened one includes it; a shortened one also skips
-// the frame's first kAdjustStepBits (of its 32-bit bit sync).
-constexpr size_t kBufferBits = kAdjustStepBits + FlexFrameBuilder::kBitsPerFrame;
-constexpr size_t kBufferBytes = kBufferBits * kBytesPerBit;
+// Frame length adjustment step: the sample encoder's bit-sync extension, 2 FLEX bits. The C6's
+// PARLIO counts transaction length in bytes and the driver warns about lengths that are not a
+// multiple of 32 bits; 2 FLEX bits = 16 samples = 32 bits. The step must be an even number of bits
+// to keep the 1010 bit-sync pattern in phase. A normal frame is sent from the end of the
+// extension, a lengthened one includes it, and a shortened one also skips the frame's first
+// kAdjustStepBits (of its 32-bit bit sync); see FlexSampleEncoder.h.
+constexpr uint32_t kAdjustStepBits = FlexSampleEncoder::kExtensionBits;
+constexpr size_t kAdjustStepBytes = FlexSampleEncoder::kExtensionBytes;
+constexpr int64_t kAdjustStepUs = int64_t{kAdjustStepBits} * 1000000 / FlexSampleEncoder::kBitRateHz;
+constexpr size_t kBufferBytes = FlexSampleEncoder::kBufferBytes;
 
 constexpr int64_t kStartLeadTimeUs = 500000; // time to build the first frames before air time
 constexpr int64_t kBusyWaitUs = 20000; // final approach to the start time is a busy wait
@@ -58,6 +45,7 @@ esp_err_t FlexTransmitter::start(const Config& config, IFrameSource* frameSource
   ESP_RETURN_ON_FALSE(frameSource && !m_task, ESP_ERR_INVALID_STATE, kTag, "already started or no frame source");
   m_config = config;
   m_frameSource = frameSource;
+  setBitRateTrimPPM(config.bitRateTrimPPM);
   ESP_RETURN_ON_ERROR(configureHardware(), kTag, "hardware setup failed");
   ESP_RETURN_ON_FALSE(xTaskCreate(taskEntry, "FlexTX", kTaskStackBytes, this, kTaskPriority, &m_task) == pdPASS, ESP_ERR_NO_MEM, kTag, "task creation failed");
   return ESP_OK;
@@ -87,8 +75,8 @@ esp_err_t FlexTransmitter::configureHardware() {
   parlio_tx_unit_config_t unitConfig = {};
   unitConfig.clk_src = PARLIO_CLK_SRC_XTAL;
   unitConfig.clk_in_gpio_num = GPIO_NUM_NC;
-  unitConfig.output_clk_freq_hz = kSampleRateHz;
-  unitConfig.data_width = kDataWidth;
+  unitConfig.output_clk_freq_hz = FlexSampleEncoder::kSampleRateHz;
+  unitConfig.data_width = FlexSampleEncoder::kDataWidth;
   for (gpio_num_t& pin : unitConfig.data_gpio_nums)
     pin = GPIO_NUM_NC;
   unitConfig.data_gpio_nums[0] = m_config.fskOut1Pin;
@@ -109,9 +97,15 @@ esp_err_t FlexTransmitter::configureHardware() {
   ESP_RETURN_ON_ERROR(parlio_tx_unit_enable(m_unit), kTag, "PARLIO TX enable failed");
 
   ESP_LOGI(kTag, "PARLIO TX: %" PRIu32 " Hz sample clock, %" PRIu32 " samples/bit, FSKO1=GPIO%d FSKO2=GPIO%d clock=GPIO%d strobe=GPIO%d%s",
-    kSampleRateHz, kSamplesPerBit, m_config.fskOut1Pin, m_config.fskOut2Pin, m_config.clockOutPin, m_config.frameStrobePin,
+    FlexSampleEncoder::kSampleRateHz, FlexSampleEncoder::kSamplesPerBit, m_config.fskOut1Pin, m_config.fskOut2Pin, m_config.clockOutPin, m_config.frameStrobePin,
     m_config.shouldInvertFSKOut1 ? ", FSKO1 inverted" : "");
   return ESP_OK;
+}
+
+void FlexTransmitter::setBitRateTrimPPM(int32_t bitRateTrimPPM) {
+  const int32_t clampedPPM = std::clamp(bitRateTrimPPM, -FlexSampleEncoder::kMaxBitRateTrimPPM, FlexSampleEncoder::kMaxBitRateTrimPPM);
+  m_bitRateTrimPPM.store(clampedPPM);
+  ESP_LOGI(kTag, "bit-rate trim %+" PRId32 " ppm (frames already built keep the old trim)", clampedPPM);
 }
 
 void FlexTransmitter::taskEntry(void* transmitter) {
@@ -209,7 +203,7 @@ void FlexTransmitter::stopStream() {
 
 void FlexTransmitter::prepareFrame(size_t bufferIndex, const FlexFrameTime& frameTime) {
   m_frameSource->getFrameBits(frameTime, m_frameBits);
-  expandFrameBits(m_frameBits, m_buffers[bufferIndex]);
+  FlexSampleEncoder::encodeFrame(m_frameBits, m_bitRateTrimPPM.load(), m_config.shouldInvertFSKOut1, m_buffers[bufferIndex]);
 }
 
 void FlexTransmitter::queueFrame(size_t bufferIndex, const FlexFrameTime& frameTime, LengthAdjustment adjustment) {
@@ -234,22 +228,6 @@ void FlexTransmitter::queueFrame(size_t bufferIndex, const FlexFrameTime& frameT
   const esp_err_t result = parlio_tx_unit_transmit(m_unit, m_buffers[bufferIndex] + offsetBytes, (kBufferBytes - offsetBytes) * 8, &transmitConfig);
   if (result != ESP_OK)
     ESP_LOGE(kTag, "transmit failed: %s", esp_err_to_name(result)); // the completion timeout will trigger a realignment
-}
-
-void FlexTransmitter::expandFrameBits(const FlexFrameBuilder::FrameBits& bits, uint8_t* buffer) const {
-  const uint32_t inversion = m_config.shouldInvertFSKOut1 ? 1 : 0;
-  uint8_t* output = buffer;
-  auto writeBit = [&](uint32_t dataBit) {
-    const uint8_t pattern = (dataBit ^ inversion) ? kFSKOut1HighByte : 0x00;
-    for (size_t i = 0; i < kBytesPerBit; ++i)
-      *output++ = pattern;
-  };
-
-  // Extension: continues the frame's 1010 bit sync backwards.
-  for (uint32_t i = 0; i < kAdjustStepBits; ++i)
-    writeBit(i % 2 == 0 ? 1 : 0);
-  for (size_t n = 0; n < FlexFrameBuilder::kBitsPerFrame; ++n)
-    writeBit((bits[n / 8] >> (7 - n % 8)) & 1);
 }
 
 void FlexTransmitter::toggleFrameStrobe() {
@@ -283,8 +261,8 @@ void FlexTransmitter::recordDrift(int64_t driftUs, LengthAdjustment adjustment, 
 
   ESP_LOGD(kTag, "cycle %" PRIu32 " frame %" PRIu32 " done, drift %" PRId64 " us", completedFrame.cycle(), completedFrame.frame(), driftUs);
   if (completedFrame.next().isFirstFrameOfMinute()) {
-    ESP_LOGI(kTag, "last %" PRIu32 " frames: drift %" PRId64 "..%" PRId64 " us, %" PRIu32 " shortened, %" PRIu32 " lengthened",
-      statistics.frameCount, statistics.minimumUs, statistics.maximumUs, statistics.shortenedCount, statistics.lengthenedCount);
+    ESP_LOGI(kTag, "last %" PRIu32 " frames: drift %" PRId64 "..%" PRId64 " us, %" PRIu32 " shortened, %" PRIu32 " lengthened, trim %+" PRId32 " ppm",
+      statistics.frameCount, statistics.minimumUs, statistics.maximumUs, statistics.shortenedCount, statistics.lengthenedCount, m_bitRateTrimPPM.load());
     statistics = DriftStatistics{};
   }
 }

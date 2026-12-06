@@ -78,7 +78,8 @@ frame. With error-free frames the meter stays at 3. On the emulated firmware, fr
 block 0 read 3, and a full frame reads 3 only between ≈−155 and +225 ppm of bit-clock error
 (outside that it reads 1–2), the same margin found in the FLEX_generator_spec.md clock test. A meter
 that flickers only while long weather frames are being sent therefore means bit errors late in the
-frame, most likely from bit-clock error against the PIC's crystal.
+frame, most likely from bit-clock error against the PIC's crystal. The firmware's bit-rate trim
+corrects this (FLEX_generator_spec.md §12).
 
 Data types for the watch list: 0 forecast record (A/D/E/F), 1 current temperature (B), 2 second
 temperature (K/N), 3 city name (J) [I], 4 `H` table, 5 `G` table, 6 `I` flags.

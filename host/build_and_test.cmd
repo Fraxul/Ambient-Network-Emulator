@@ -23,6 +23,7 @@ set SOURCES=^
   "%ROOT%\src\flex\FlexCodeword.cpp" ^
   "%ROOT%\src\flex\FlexFrameBuilder.cpp" ^
   "%ROOT%\src\flex\FlexFrameTime.cpp" ^
+  "%ROOT%\src\flex\FlexSampleEncoder.cpp" ^
   "%ROOT%\src\ambient\AmbientRecords.cpp" ^
   "%ROOT%\src\ambient\BroadcastScheduler.cpp" ^
   "%ROOT%\src\ambient\SyntheticWeather.cpp" ^

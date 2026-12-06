@@ -44,7 +44,7 @@ the real clock with the ESP32-C6 emulator (§12).
 | Frame | **3000 bits = 1.875 s** exactly | |
 | Frame numbering | 128 frames per 4-minute cycle, 15 cycles per hour | |
 | Frame alignment | frame `f` of cycle `c` starts at `hh:00:00 + c·240 s + f·1.875 s` **UTC** | the clock's minutes/seconds are *derived from* (c, f) [V] |
-| Bit-clock accuracy | **±100 ppm** relative to the PIC's 9.8304 MHz crystal (design target) | measured tolerance on the emulated firmware with a frame filled to the last block: ±150 ppm OK, −200 ppm fails, +200 ppm OK [V]. The PIC samples the data blocks open-loop (it disables edge tracking after sync-2) |
+| Bit-clock accuracy | **±100 ppm** relative to the PIC's 9.8304 MHz crystal (design target) | measured tolerance on the emulated firmware with a frame filled to the last block: ±150 ppm OK, −200 ppm fails, +200 ppm OK [V]. The PIC samples the data blocks open-loop (it disables edge tracking after sync-2). The firmware's bit-rate trim (`kBitRateTrimPPM`, §12) centres this window on the real PIC |
 | Jitter | keep edges within a few µs | the PIC samples at mid-bit (±~150 µs of margin before clock error) [I] |
 | Transmission | **continuous**, every frame | the PIC tracks frames and wakes ≈20 ms before each; with gaps it falls back to continuous search, which also works [C] |
 | Absolute UTC alignment | as good as practical (tens of ms) | sets the seconds of the clock; FLEX itself is GPS-synchronised |
@@ -274,6 +274,22 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
   ESP32 crystal and the analyzer's timebase differ by ≈49 ppm. Not yet known which one is off;
   check with the oscilloscope on the 12.8 kHz sample clock (GPIO14), or with the clock error
   against NTP once that is added. The bit-rate budget is ±100 ppm against the PIC's crystal.
+* **Signal meter flicker:** while weather was being sent, the display's signal meter jumped
+  between 3 and 1 bars. Time-sync-only frames never did this. The meter is the PIC's
+  per-frame BCH summary (docs/Host_UART_protocol.md, reception quality), and weather frames run
+  to the last blocks, where bit-clock error shows first. This points to the bit rate being near
+  the edge of the PIC's tolerance window [H/I].
+* **Bit-rate trim:** `FlexSampleEncoder` shifts the bit rate within each frame by whole ppm
+  (`kBitRateTrimPPM` in `app_main.cpp`, > 0 = faster). It dithers bit lengths between 7, 8 and
+  9 samples, so no edge is more than half a sample from its ideal time. Frame lengths and timing
+  are unchanged. On the emulated PIC with a −200 ppm crystal mismatch, every weather frame reads
+  quality 1 untrimmed and 3 with a −200 ppm trim (`host/simulate_trim.py`, which takes `--ppm`,
+  `--trim` and `--frames`) [V].
+  **Sweep procedure:** with weather frames on air, use the serial monitor keys ('+'/'-' ±10 ppm,
+  ']'/'[' ±50 ppm, '0' back to `kBitRateTrimPPM`, '?' show). A change reaches the air about
+  three frames later. Step one way until the meter starts dropping below 3, note the trim,
+  then do the same the other way. Set `kBitRateTrimPPM` to the midpoint (the emulated window is
+  ≈380 ppm wide).
 * **Time sync:** on the first frames the display went from "Searching" to "IN NETWORK-PLS WAIT
   1 HR"; within about 2 minutes it showed the correct local time (Eastern zone, `dst=false` →
   UTC−5) [H].

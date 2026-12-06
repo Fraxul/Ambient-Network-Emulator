@@ -10,6 +10,12 @@
 //                                                     the synthetic test pattern (forecasts
 //                                                     starting on the US Eastern date of the start
 //                                                     time)
+//   HostTest dump-samples <unixSeconds> <frameCount> <trimPPM>
+//                                                     same frames as dump-weather, as the
+//                                                     transmitter's sample buffers with the given
+//                                                     bit-rate trim and FSK Out 1 inverted (as on
+//                                                     the hardware), without the leading extension:
+//                                                     "<frameIndex> <hex samples>"
 //   HostTest records                                  encode records described on stdin, one per
 //                                                     line, printing one record per line ('-' =
 //                                                     missing value):
@@ -30,6 +36,7 @@
 #include "ambient/TimeSyncSource.h"
 #include "ambient/WeatherBroadcastSource.h"
 #include "ambient/WeatherTable.h"
+#include "flex/FlexSampleEncoder.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -46,7 +53,8 @@ enum class DumpContent {
   kTimeAndWeather,
 };
 
-int32_t dumpFrames(int64_t unixSeconds, int64_t frameCount, DumpContent content) {
+// With `sampleTrimPPM`, prints the sample buffers instead of the frame bits and messages.
+int32_t dumpFrames(int64_t unixSeconds, int64_t frameCount, DumpContent content, std::optional<int32_t> sampleTrimPPM = std::nullopt) {
   const FlexFrameTime firstFrame = FlexFrameTime::firstStartingAtOrAfter(unixSeconds * 1000);
 
   TimeSyncSource timeSyncSource;
@@ -64,6 +72,14 @@ int32_t dumpFrames(int64_t unixSeconds, int64_t frameCount, DumpContent content)
     FlexFrameBuilder::FrameBits bits;
     scheduler.getFrameBits(frameTime, bits);
     std::printf("%lld ", static_cast<long long>(frameTime.frameIndex()));
+    if (sampleTrimPPM) {
+      std::vector<uint8_t> samples(FlexSampleEncoder::kBufferBytes);
+      FlexSampleEncoder::encodeFrame(bits, *sampleTrimPPM, /*shouldInvertFSKOut1=*/true, samples.data());
+      for (size_t byteIndex = FlexSampleEncoder::kExtensionBytes; byteIndex < samples.size(); ++byteIndex)
+        std::printf("%02x", samples[byteIndex]);
+      std::printf("\n");
+      continue;
+    }
     for (uint8_t byte : bits)
       std::printf("%02x", byte);
     std::printf(" %s\n", scheduler.lastDataMessage().c_str());
@@ -189,10 +205,12 @@ int main(int argc, char** argv) {
     return dumpFrames(std::strtoll(argv[2], nullptr, 10), std::strtoll(argv[3], nullptr, 10), DumpContent::kTimeOnly);
   if (argc == 4 && std::strcmp(argv[1], "dump-weather") == 0)
     return dumpFrames(std::strtoll(argv[2], nullptr, 10), std::strtoll(argv[3], nullptr, 10), DumpContent::kTimeAndWeather);
+  if (argc == 5 && std::strcmp(argv[1], "dump-samples") == 0)
+    return dumpFrames(std::strtoll(argv[2], nullptr, 10), std::strtoll(argv[3], nullptr, 10), DumpContent::kTimeAndWeather, static_cast<int32_t>(std::strtol(argv[4], nullptr, 10)));
   if (argc == 2 && std::strcmp(argv[1], "records") == 0)
     return encodeRecords();
   if (argc != 1) {
-    std::fprintf(stderr, "usage: HostTest [dump|dump-weather <unixSeconds> <frameCount> | records]\n");
+    std::fprintf(stderr, "usage: HostTest [dump|dump-weather <unixSeconds> <frameCount> | dump-samples <unixSeconds> <frameCount> <trimPPM> | records]\n");
     return 2;
   }
   return runSelfTest() ? 0 : 1;
