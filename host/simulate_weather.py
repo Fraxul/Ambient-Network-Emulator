@@ -25,7 +25,7 @@ SCENARIOS = [
     (dt.datetime(2026, 12, 6, 2, 0, 0), "before 11:00 UTC, local (UTC-5) date is a day behind"),
     (dt.datetime(2026, 12, 6, 10, 59, 0), "crossing the 11:00 UTC daily rollover"),
 ]
-CITIES = [0, 1, 21, 22, 43, 44, 65, 66, 71, 72, 87, 91, 92, 129, 137, 151]
+CITIES = [0, 1, 2, 16, 40, 43, 44, 45, 50, 87, 88, 93, 131, 132, 137, 151]
 EASTERN_ZONE_INDEX = 1   # the user's clock
 QW_PAYLOAD_LENGTH = 56
 
@@ -52,41 +52,56 @@ def forecast_temperature_reported(deg_f) -> int:
     return (2 * t + t // 2 - 102) & 0xFF
 
 
+# Condition codes as the display showed them (docs/FLEX_generator_spec.md section 13), keyed by the
+# test pattern's description; the wind adds 48 (light, "LW") or 96 (heavy, "HW").
+DAY_PART_ICONS = ["PC", "CLDY", "PC LR", "PC R", "CLDY LR", "CLDY R", "CLDY LS", "CLDY S", "CLDY LR LS",
+                  "CLDY R S", "CLDY R LS", "CLDY LR S", "TSTM LR", "TSTM R"]
+OBSERVED_CODES = {"NONE": 0, "SUN": 1}
+for _slot, _icon in enumerate(DAY_PART_ICONS[:12]):
+    for _part, _suffix in enumerate(["", " AM", " PM"]):
+        OBSERVED_CODES[_icon + _suffix] = 2 + 13 * _part + _slot
+for _part, _suffix in enumerate(["", " AM", " PM"]):
+    OBSERVED_CODES["TSTM LR" + _suffix] = 41 + 2 * _part
+    OBSERVED_CODES["TSTM R" + _suffix] = 42 + 2 * _part
+WIND_SUFFIXES = ["", " LW", " HW"]
+
+
+def survey_condition(index: int):
+    """(description, raw code) of the test pattern's index-th condition."""
+    index %= 132
+    wind, within = divmod(index, 44)
+    if within < 2:
+        sky = ["NONE", "SUN"][within]
+    else:
+        slot, part = divmod(within - 2, 3)
+        sky = DAY_PART_ICONS[slot] + ["", " AM", " PM"][part]
+    return sky + WIND_SUFFIXES[wind], OBSERVED_CODES[sky] + 48 * wind
+
+
 def expected_city(c: int):
     """Field values the PIC should report for city c under the synthetic test pattern."""
-    # Neutral values, then the field swept in c's block (see src/ambient/SyntheticWeather.h).
-    h, current_code, second, speed, direction, first_flag, second_flag = 1, 1, 99, 1, 1, 1, 0
-    suffix = ""
-    if c < 22:
-        h = c
-        suffix = f" H{c:02d}"
-    elif c < 44:
-        current_code = c - 22
-        suffix = f" C{current_code:02d}"
-    elif c < 66:
-        second = 144 - c
-        suffix = f" K{second:03d}"
-    elif c < 88:
-        speed, direction = c - 66, (c - 66) % 17
-        suffix = f" W{speed:02d}"
-    elif c < 92:
-        first_flag, second_flag = (c - 88) & 1, ((c - 88) >> 1) & 1
-        suffix = f" I{first_flag}{second_flag}"
-    today_code = 2 * c if 2 * c <= 143 else 0xFF
-    later_code = 2 * c + 1 if 2 * c + 1 <= 143 else 0xFF
-    name = f"{c:03d}" + (f" ICON {today_code:03d} {later_code:03d}" if today_code != 0xFF else "") + suffix
+    if c < 132:
+        description, today_code = survey_condition(c)
+        later_code = survey_condition(c + 44)[1]
+        name = f"{c:03d} {description}"
+    else:
+        today_code = later_code = 0xFF
+        name = f"{c:03d}"
+    pollen = c % 4 == 1
+    if pollen:
+        name += " POL"
     return {
         "current": min(c, 126),
-        "second": second,
-        "current_code": condition_map(current_code),
+        "second": 0,
+        "current_code": condition_map(today_code),
         # forecast day k -> (high, low, condition) as reported
         "days": [(forecast_temperature_reported(50 + 10 * k), forecast_temperature_reported(20 + 10 * k),
                   condition_map(today_code if k == 0 else later_code)) for k in range(8)],
         "name": name.ljust(25).encode(),
-        "wind_speed": speed,
-        "wind_direction": (direction >> 1) + 2 if direction <= 15 else 1,
-        "h": h if h <= 19 else 0xFF,
-        "i": (0 if first_flag else 1) | (0 if second_flag else 2),
+        "wind_speed": 0,
+        "wind_direction": 1,   # calm
+        "h": 0,
+        "i": 1 | (0 if pollen else 2),   # first flag always 0 -> bit 0 set
     }
 
 

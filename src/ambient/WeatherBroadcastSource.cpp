@@ -8,7 +8,7 @@ namespace {
 constexpr const char* kTag = "Weather";
 
 // Record types announced in the manifest: everything one pass sends.
-constexpr uint32_t kManifestTypes = AmbientRecords::kManifestForecast | AmbientRecords::kManifestSecondTemperature | AmbientRecords::kManifestWind | AmbientRecords::kManifestHRecord | AmbientRecords::kManifestIRecord | AmbientRecords::kManifestCityName;
+constexpr uint32_t kManifestTypes = AmbientRecords::kManifestForecast | AmbientRecords::kManifestSecondTemperature | AmbientRecords::kManifestWind | AmbientRecords::kManifestHRecord | AmbientRecords::kManifestPollen | AmbientRecords::kManifestCityName;
 
 // The manifest expires at the start of this many UTC hours from now; every pass refreshes it.
 constexpr uint32_t kManifestLifetimeHours = 2;
@@ -25,7 +25,7 @@ WeatherBroadcastSource::WeatherBroadcastSource(const WeatherTable* weatherTable)
   addPackedRecordSlots(PackedRecordType::kSecondTemperature);
   addPackedRecordSlots(PackedRecordType::kWind);
   addPackedRecordSlots(PackedRecordType::kHRecord);
-  addPackedRecordSlots(PackedRecordType::kIRecord);
+  addPackedRecordSlots(PackedRecordType::kPollen);
   for (uint32_t city = 0; city < AmbientRecords::kCityCount; ++city)
     m_records.push_back({RecordKind::kCityName, {}, city});
 }
@@ -131,8 +131,8 @@ std::string WeatherBroadcastSource::encodePackedRecord(AmbientRecords::PackedRec
       case PackedRecordType::kHRecord:
         values.push_back(AmbientRecords::hRecordValue(city.hRecordValue));
         break;
-      case PackedRecordType::kIRecord:
-        values.push_back(AmbientRecords::iRecordValue(city.iRecordFirstFlag, city.iRecordSecondFlag));
+      case PackedRecordType::kPollen:
+        values.push_back(AmbientRecords::pollenValue(city.isPollenHigh));
         break;
     }
   });

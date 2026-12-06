@@ -57,6 +57,14 @@ uint32_t currentTemperatureByte(std::optional<int16_t> degreesF); // °F + 105 f
 uint32_t windValue(const std::optional<Wind>&); // 12 bits: speed * 18 + direction; missing = unchanged
 uint32_t hRecordValue(std::optional<uint8_t>); // 5 bits; missing = unchanged
 uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondFlag); // 2 + 2 bits; missing = unchanged
+uint32_t pollenValue(std::optional<bool> isPollenHigh); // 'I' value: icon shows for flags (0, 1) only
+
+// Condition code for what the display should show (mapped on hardware, docs/FLEX_generator_spec.md
+// section 13): code = 48 * wind + k, where k is 0 for no icon, 1 for sunny, 2-14 / 15-27 / 28-40
+// for a 13-entry sky/precipitation series all day / "am" / "pm", and 41-46 for thunderstorms
+// (light rain, rain) all day / am / pm. The PIC folds k = 47 into the next wind block, and the
+// 13th series entry (14, 27, 40) shows the same as partly cloudy, so neither is used.
+uint8_t conditionCode(const WeatherCondition&);
 
 // Length of a forecast ('A') record, in characters: header, 30-char body, checksum.
 constexpr size_t kForecastRecordLength = 4 + 30 + 1;
@@ -76,7 +84,7 @@ enum class PackedRecordType {
   kSecondTemperature, // 'K': currentTemperatureByte(), 8 bits
   kWind, // 'G': windValue(), 12 bits
   kHRecord, // 'H': hRecordValue(), 5 bits
-  kIRecord, // 'I': iRecordValue(), 4 bits
+  kPollen, // 'I': pollenValue() (iRecordValue()), 4 bits
 };
 
 struct PackedRecordLayout {
@@ -101,7 +109,7 @@ enum ManifestType : uint32_t {
   kManifestCurrentCondition = 1u << 5, // 'C'
   kManifestWind = 1u << 9, // 'G'
   kManifestHRecord = 1u << 10, // 'H'
-  kManifestIRecord = 1u << 11, // 'I'
+  kManifestPollen = 1u << 11, // 'I'
   kManifestCityName = 1u << 12, // 'J'
   kManifestSecondTemperature = 1u << 13, // 'K'
 };

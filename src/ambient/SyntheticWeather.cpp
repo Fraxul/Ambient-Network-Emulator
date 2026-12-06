@@ -1,43 +1,44 @@
 #include "ambient/SyntheticWeather.h"
 
+#include "ambient/AmbientRecords.h"
 #include "ambient/WeatherTable.h"
 #include "common/IntegerMath.h"
 
 #include <cstdio>
-#include <string>
 
 namespace SyntheticWeather {
 
 namespace {
 
-  // Highest condition code the PIC passes to the display as a distinct value.
-  constexpr uint32_t kHighestConditionCode = 143;
+  constexpr size_t kPollenCityPeriod = 4;
+  constexpr size_t kFirstPollenCity = 1;
 
-  // City blocks sweeping one candidate field each; see SyntheticWeather.h.
-  constexpr size_t kHRecordSweepFirstCity = 0;
-  constexpr size_t kConditionSweepFirstCity = 22;
-  constexpr size_t kSecondTemperatureSweepFirstCity = 44;
-  constexpr size_t kWindSweepFirstCity = 66;
-  constexpr size_t kIRecordSweepFirstCity = 88;
-  constexpr size_t kSweepLength = 22;
-  constexpr size_t kIRecordSweepLength = 4;
+  // Icons that combine with a day part, in WeatherIcon order.
+  constexpr WeatherIcon kFirstDayPartIcon = WeatherIcon::kPartlyCloudy;
+  constexpr size_t kDayPartIconCount = static_cast<size_t>(WeatherIcon::kThunderstormRain) - static_cast<size_t>(kFirstDayPartIcon) + 1;
+  constexpr size_t kDayPartCount = 3;
+  static_assert(2 + kDayPartIconCount * kDayPartCount == kConditionsPerWindLevel);
 
-  constexpr int16_t kSecondTemperatureSweepTop = 100;
-
-  // Values that did not show the high-pollen icon in the first test pattern (city index 1).
-  constexpr uint8_t kNeutralHRecordValue = 1;
-  constexpr uint8_t kNeutralConditionCode = 1;
-  constexpr int16_t kNeutralSecondTemperatureF = 99;
-  constexpr Wind kNeutralWind{1, WindDirection::kNorthNortheast};
-  constexpr bool kNeutralIRecordFirstFlag = true;
-  constexpr bool kNeutralIRecordSecondFlag = false;
-
-  bool isInSweep(size_t cityIndex, size_t firstCity, size_t length) {
-    return cityIndex >= firstCity && cityIndex < firstCity + length;
-  }
-
-  uint8_t surveyConditionCode(size_t surveyIndex) {
-    return surveyIndex <= kHighestConditionCode ? static_cast<uint8_t>(surveyIndex) : kNoConditionCode;
+  const char* describeIcon(WeatherIcon icon) {
+    switch (icon) {
+      case WeatherIcon::kNone: return "NONE";
+      case WeatherIcon::kSunny: return "SUN";
+      case WeatherIcon::kPartlyCloudy: return "PC";
+      case WeatherIcon::kCloudy: return "CLDY";
+      case WeatherIcon::kPartlyCloudyLightRain: return "PC LR";
+      case WeatherIcon::kPartlyCloudyRain: return "PC R";
+      case WeatherIcon::kCloudyLightRain: return "CLDY LR";
+      case WeatherIcon::kCloudyRain: return "CLDY R";
+      case WeatherIcon::kCloudyLightSnow: return "CLDY LS";
+      case WeatherIcon::kCloudySnow: return "CLDY S";
+      case WeatherIcon::kCloudyLightRainLightSnow: return "CLDY LR LS";
+      case WeatherIcon::kCloudyRainSnow: return "CLDY R S";
+      case WeatherIcon::kCloudyRainLightSnow: return "CLDY R LS";
+      case WeatherIcon::kCloudyLightRainSnow: return "CLDY LR S";
+      case WeatherIcon::kThunderstormLightRain: return "TSTM LR";
+      case WeatherIcon::kThunderstormRain: return "TSTM R";
+    }
+    return "?";
   }
 
 } // namespace
@@ -46,11 +47,44 @@ int64_t localUnixDay(int64_t unixSeconds, int32_t utcOffsetHours) {
   return floorDivide(unixSeconds + int64_t{utcOffsetHours} * 3600, 86400);
 }
 
+WeatherCondition surveyCondition(size_t index) {
+  index %= kSurveyConditionCount;
+  WeatherCondition condition;
+  condition.wind = static_cast<WindIcon>(index / kConditionsPerWindLevel);
+  const size_t withinLevel = index % kConditionsPerWindLevel;
+  if (withinLevel < 2) {
+    condition.icon = withinLevel == 0 ? WeatherIcon::kNone : WeatherIcon::kSunny;
+    return condition;
+  }
+  const size_t combination = withinLevel - 2;
+  condition.icon = static_cast<WeatherIcon>(static_cast<size_t>(kFirstDayPartIcon) + combination / kDayPartCount);
+  condition.dayPart = static_cast<DayPart>(combination % kDayPartCount);
+  return condition;
+}
+
+std::string describeCondition(const WeatherCondition& condition) {
+  std::string text = describeIcon(condition.icon);
+  if (condition.icon != WeatherIcon::kNone && condition.icon != WeatherIcon::kSunny) {
+    if (condition.dayPart == DayPart::kMorning)
+      text += " AM";
+    else if (condition.dayPart == DayPart::kAfternoon)
+      text += " PM";
+  }
+  if (condition.wind == WindIcon::kLight)
+    text += " LW";
+  else if (condition.wind == WindIcon::kHeavy)
+    text += " HW";
+  return text;
+}
+
 CityWeather testPatternCity(size_t cityIndex, int64_t forecastStartUnixDay) {
+  const bool hasConditions = cityIndex < kSurveyConditionCount;
+  const WeatherCondition today = surveyCondition(cityIndex);
+  const uint8_t todayCode = hasConditions ? AmbientRecords::conditionCode(today) : kNoConditionCode;
+  const uint8_t laterCode = hasConditions ? AmbientRecords::conditionCode(surveyCondition(cityIndex + kConditionsPerWindLevel)) : kNoConditionCode;
+
   CityWeather weather;
   weather.forecastStartUnixDay = forecastStartUnixDay;
-  const uint8_t todayCode = surveyConditionCode(2 * cityIndex);
-  const uint8_t laterCode = surveyConditionCode(2 * cityIndex + 1);
   for (size_t day = 0; day < weather.days.size(); ++day) {
     DailyForecast& forecast = weather.days[day];
     forecast.highF = static_cast<int16_t>(50 + 10 * day);
@@ -58,47 +92,20 @@ CityWeather testPatternCity(size_t cityIndex, int64_t forecastStartUnixDay) {
     forecast.conditionCode = day == 0 ? todayCode : laterCode;
   }
   weather.currentTemperatureF = static_cast<int16_t>(cityIndex);
+  weather.isPollenHigh = cityIndex % kPollenCityPeriod == kFirstPollenCity;
 
-  weather.hRecordValue = kNeutralHRecordValue;
-  weather.currentConditionCode = kNeutralConditionCode;
-  weather.secondTemperatureF = kNeutralSecondTemperatureF;
-  weather.wind = kNeutralWind;
-  weather.iRecordFirstFlag = kNeutralIRecordFirstFlag;
-  weather.iRecordSecondFlag = kNeutralIRecordSecondFlag;
+  char number[8];
+  std::snprintf(number, sizeof(number), "%03u", static_cast<unsigned>(cityIndex));
+  weather.name = number;
+  if (hasConditions)
+    weather.name += " " + describeCondition(today);
+  if (*weather.isPollenHigh)
+    weather.name += " POL";
 
-  char text[CityWeather::kMaxNameLength + 1];
-  std::snprintf(text, sizeof(text), "%03u", static_cast<unsigned>(cityIndex));
-  std::string name = text;
-  if (todayCode != kNoConditionCode) {
-    std::snprintf(text, sizeof(text), " ICON %03u %03u", static_cast<unsigned>(todayCode), static_cast<unsigned>(laterCode));
-    name += text;
-  }
-
-  text[0] = '\0';
-  if (isInSweep(cityIndex, kHRecordSweepFirstCity, kSweepLength)) {
-    const size_t value = cityIndex - kHRecordSweepFirstCity;
-    weather.hRecordValue = static_cast<uint8_t>(value);
-    std::snprintf(text, sizeof(text), " H%02u", static_cast<unsigned>(value));
-  } else if (isInSweep(cityIndex, kConditionSweepFirstCity, kSweepLength)) {
-    const size_t value = cityIndex - kConditionSweepFirstCity;
-    weather.currentConditionCode = static_cast<uint8_t>(value);
-    std::snprintf(text, sizeof(text), " C%02u", static_cast<unsigned>(value));
-  } else if (isInSweep(cityIndex, kSecondTemperatureSweepFirstCity, kSweepLength)) {
-    const int16_t value = static_cast<int16_t>(kSecondTemperatureSweepTop - static_cast<int16_t>(cityIndex - kSecondTemperatureSweepFirstCity));
-    weather.secondTemperatureF = value;
-    std::snprintf(text, sizeof(text), " K%03d", value);
-  } else if (isInSweep(cityIndex, kWindSweepFirstCity, kSweepLength)) {
-    const size_t value = cityIndex - kWindSweepFirstCity;
-    weather.wind = Wind{static_cast<uint8_t>(value), static_cast<WindDirection>(value % 17)};
-    std::snprintf(text, sizeof(text), " W%02u", static_cast<unsigned>(value));
-  } else if (isInSweep(cityIndex, kIRecordSweepFirstCity, kIRecordSweepLength)) {
-    const size_t value = cityIndex - kIRecordSweepFirstCity;
-    weather.iRecordFirstFlag = (value & 1) != 0;
-    weather.iRecordSecondFlag = (value & 2) != 0;
-    std::snprintf(text, sizeof(text), " I%u%u", static_cast<unsigned>(value & 1), static_cast<unsigned>((value >> 1) & 1));
-  }
-  name += text;
-  weather.name = name;
+  weather.currentConditionCode = todayCode;
+  weather.secondTemperatureF = static_cast<int16_t>(0);
+  weather.wind = Wind{0, WindDirection::kCalm};
+  weather.hRecordValue = uint8_t{0};
   return weather;
 }
 

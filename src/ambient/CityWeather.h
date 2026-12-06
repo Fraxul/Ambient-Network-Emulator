@@ -8,17 +8,61 @@
 
 // Weather for one of the Flurry's 152 cities, holding what the clock can store, at the resolution
 // it stores it. Encoded into Ambient records by AmbientRecords; field layouts are in
-// docs/Broadcast_data_format.md. Meanings marked [I] are inferred from the PIC firmware and not yet
-// confirmed on the display.
+// docs/Broadcast_data_format.md, display behavior in docs/FLEX_generator_spec.md section 13.
 //
 // The display shows, for the selected city: the current temperature, today's and tomorrow's
-// high/low and weather icons (forecast days 0 and 1), a "high pollen" icon, and the name. Without a
-// current temperature it shows "IN NETWORK-PLS WAIT 1 HR" in place of the name. (Confirmed on
-// hardware; the current condition code is not shown as an icon.)
+// high/low and weather icons (forecast days 0 and 1), the high-pollen icon, and the name. Without
+// a current temperature it shows "IN NETWORK-PLS WAIT 1 HR" in place of the name.
 
-// Condition codes are 8-bit values (0-143 are meaningful to the PIC); kNoConditionCode shows no
-// icon. Their meaning is still being mapped out on the display; see SyntheticWeather.
+// ---- Conditions ----
+
+// The sky/precipitation part of the weather icon. Rain and snow each come in a light and a plain
+// variant on the display.
+enum class WeatherIcon : uint8_t {
+  kNone, // no sky icon (a wind icon may still show)
+  kSunny,
+  kPartlyCloudy,
+  kCloudy,
+  kPartlyCloudyLightRain,
+  kPartlyCloudyRain,
+  kCloudyLightRain,
+  kCloudyRain,
+  kCloudyLightSnow,
+  kCloudySnow,
+  kCloudyLightRainLightSnow,
+  kCloudyRainSnow,
+  kCloudyRainLightSnow,
+  kCloudyLightRainSnow,
+  kThunderstormLightRain, // cloudy, light rain, lightning
+  kThunderstormRain, // cloudy, rain, lightning; shown with light rain in the morning/afternoon
+};
+
+// Limits the icon to part of the day: the display adds "am" or "pm". Not available with
+// WeatherIcon::kNone or kSunny, which ignore it.
+enum class DayPart : uint8_t {
+  kAllDay,
+  kMorning,
+  kAfternoon,
+};
+
+enum class WindIcon : uint8_t {
+  kNone,
+  kLight,
+  kHeavy,
+};
+
+// Everything one condition code can show. Encoded by AmbientRecords::conditionCode().
+struct WeatherCondition {
+  WeatherIcon icon = WeatherIcon::kNone;
+  DayPart dayPart = DayPart::kAllDay;
+  WindIcon wind = WindIcon::kNone;
+};
+
+// Condition codes are what the PIC stores: 8-bit values, 0-143 meaningful (see
+// AmbientRecords::conditionCode()). kNoConditionCode means no data and shows no icon.
 constexpr uint8_t kNoConditionCode = 0xFF;
+
+// ---- Wind ('G' record; not shown by the Flurry, whose wind icon is part of the condition) ----
 
 // 16 compass points plus calm, in the order the 'G' record encodes them [I].
 enum class WindDirection : uint8_t {
@@ -48,11 +92,13 @@ struct Wind {
   WindDirection direction = WindDirection::kCalm;
 };
 
+// ---- City weather ----
+
 struct DailyForecast {
   // Sent in 2.5 °F steps, -102 to +123 °F.
   std::optional<int16_t> highF;
   std::optional<int16_t> lowF;
-  uint8_t conditionCode = kNoConditionCode;
+  uint8_t conditionCode = kNoConditionCode; // AmbientRecords::conditionCode(WeatherCondition)
 };
 
 struct CityWeather {
@@ -68,17 +114,19 @@ struct CityWeather {
   std::array<DailyForecast, kForecastDayCount> days;
 
   std::optional<int16_t> currentTemperatureF; // 1 °F steps, -101 to +126 °F
-  uint8_t currentConditionCode = kNoConditionCode;
 
-  // Fields the PIC stores whose meaning on the display is not known yet. Missing values leave the
-  // PIC's copy unchanged, except the second temperature (missing = no data).
-  std::optional<int16_t> secondTemperatureF; // 'K' record [I]
-  std::optional<Wind> wind; // 'G' record [I]
-  std::optional<uint8_t> hRecordValue; // 'H' record, 0-21 [I: perhaps the pollen level]
-  std::optional<bool> iRecordFirstFlag; // 'I' record [I]
-  std::optional<bool> iRecordSecondFlag;
+  // High-pollen icon ('I' record). Missing: the PIC keeps its previous value.
+  std::optional<bool> isPollenHigh;
 
   // Up to 25 characters 0x20-0x7D, shown as text on the display (its city menu has its own list
   // of names). Empty: no 'J' record is sent.
   std::string name;
+
+  // Fields the PIC stores and reports but the Flurry's display shows no sign of using (checked on
+  // hardware by sweeping each). Sent for completeness when set; missing values leave the PIC's
+  // copy unchanged, except the second temperature (missing = no data).
+  uint8_t currentConditionCode = kNoConditionCode;
+  std::optional<int16_t> secondTemperatureF; // 'K' record, -101 to +126 °F [I]
+  std::optional<Wind> wind; // 'G' record [I]
+  std::optional<uint8_t> hRecordValue; // 'H' record, 0-21 [I]
 };

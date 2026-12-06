@@ -284,44 +284,50 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
 
 ## 13. Weather on hardware (2026-12-06)
 
-The first synthetic pattern (commit `bf8c4b5`, every city reports its own index) on the display:
+Two synthetic patterns on the display: commit `bf8c4b5` (every city reports its own index) and
+commit `16b29d7` (every condition code listed in the city names, candidate pollen fields swept
+one block of cities at a time):
 
 * **City numbering:** menu number N shows city index N − 1, for all 152 cities [H].
 * **Name:** the `J` name is shown as the selected city's text line [H].
 * **Days:** "today" = forecast day 0, "tomorrow" = day 1, both for high/low and for the icon.
-  Today's icon follows day 0's condition code; the current condition code (rec[0]) is not
-  shown as an icon. The forecast's day 0 must be the city's local date (§8 rule 3) [V][H].
+  The forecast's day 0 must be the city's local date (§8 rule 3) [V][H].
 * **"IN NETWORK-PLS WAIT 1 HR"** replaces the name while the selected city has no valid current
   temperature (T1 = 0x80/0x81) [H].
 * **Current temperature range:** the PIC reports °F as a signed byte, so 127 °F shows as "no
   data", and from 130 °F up the display shows negative values (130 → −126). The encoders cap the
   current and second temperatures at 126 °F [H].
-* **Condition codes** (raw code as broadcast → icons; codes 0–17 plus spot checks).
-  "Light" and plain rain/snow are two visibly different icon variants; 0xFF shows no icon:
+* **Condition codes:** code = 48·w + k, w = wind icon (0 none, 1 light, 2 heavy), k = 0–46
+  [H: every k without wind; the light-wind block's ends (47–49, 94–95) and the heavy-wind block's
+  start (96–97)]. 0xFF shows no icon. "Light" and plain rain/snow are visibly different icons.
 
-  | Code | Icons | Code | Icons |
-  |---|---|---|---|
-  | 0 | none | 10 | cloudy, light rain, light snow |
-  | 1 | sun | 11 | cloudy, rain, snow |
-  | 2 | partly cloudy | 12 | cloudy, rain, light snow |
-  | 3 | cloudy | 13 | cloudy, light rain, snow |
-  | 4 | partly cloudy, light rain | 14 | partly cloudy |
-  | 5 | partly cloudy, rain | 15 | partly cloudy, am |
-  | 6 | cloudy, light rain | 16 | cloudy, am |
-  | 7 | cloudy, rain | 17 | partly cloudy, light rain, am |
-  | 8 | cloudy, light snow | 28 | partly cloudy, pm |
-  | 9 | cloudy, snow | 41 | cloudy, light rain, lightning |
-  | | | 47 | light wind |
-  | | | 96 | heavy wind |
+  | k | Icons |
+  |---|---|
+  | 0 | none (wind icon only, if any) |
+  | 1 | sun |
+  | 2–14 | series S, all day |
+  | 15–27 | series S + "am" |
+  | 28–40 | series S + "pm" |
+  | 41, 42 | cloudy, lightning, light rain / rain |
+  | 43, 44 | cloudy, lightning, light rain, "am" (both) |
+  | 45, 46 | cloudy, lightning, light rain, "pm" (both) |
 
-  [I] Hypothesis: raw code = 48·w + k, w = wind (0 none, 1 light, 2 heavy) and k = 0–46 the
-  sky/precipitation icon. The PIC's CM() map (0–0x2F +1, 0x30–0x5E unchanged, 0x5F–0x8F −1)
-  turns the three 48-code blocks into 47-code blocks on the display, so k = 47 of the first two
-  blocks folds onto k = 0 of the next: 47 → light wind alone, 96 → heavy wind alone, as seen.
-* **High-pollen icon:** seen on cities 1 and 11 only (of those checked); in that pattern every
-  candidate field happened to be a multiple of 10 there (H, wind speed and current code 0 / 10,
-  K 100 / 90 °F), so the field is not yet known.
+  Series S (13 entries): partly cloudy; cloudy; partly cloudy + light rain; partly cloudy + rain;
+  cloudy + light rain; cloudy + rain; cloudy + light snow; cloudy + snow; cloudy + light rain +
+  light snow; cloudy + rain + snow; cloudy + rain + light snow; cloudy + light rain + snow;
+  partly cloudy again (13th entry, meaning unknown).
+
+  The PIC's CM() map (0–0x2F +1, 0x30–0x5E unchanged, 0x5F–0x8F −1) turns the three 48-code
+  blocks into 47-code blocks for the display, so k = 47 of the first two blocks folds onto k = 0
+  of the next block: 47 and 48 both show light wind alone, 94 and 95 the same icon. Encoded by
+  `AmbientRecords::conditionCode(WeatherCondition)`.
+* **Today's icon** comes from day 0's condition code; the current condition code (rec[0]) is not
+  shown [H].
+* **High-pollen icon:** driven by the `I` flags. Of the four combinations (first, second) only
+  (0, 1) shows the icon; (0, 0), (1, 0) and (1, 1) don't [H]. Sweeping H (0–21), the current
+  condition code (0–21), K (79–100 °F) and wind speed (0–21) changed nothing [H]. Not yet
+  explained: the first pattern showed the icon on city 1, flags (0, 0) (perhaps a state left over
+  before the first `I` record arrived).
+* **Fields with no visible effect:** current condition code, `K`, `G` (the wind icon is part of
+  the condition code instead) and `H` [H].
 * **Reception:** city 34 once showed an invalid temperature that was corrected on a later pass.
-
-The second pattern (`SyntheticWeather.h`) lists each city's two condition codes in its name to
-survey every code, and sweeps one candidate pollen field per block of 22 cities.

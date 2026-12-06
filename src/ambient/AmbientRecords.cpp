@@ -173,6 +173,38 @@ uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondF
   return (first << 2) | second;
 }
 
+uint32_t pollenValue(std::optional<bool> isPollenHigh) {
+  // The display shows the icon only for first flag 0, second flag 1 (seen on hardware: 00, 10 and
+  // 11 show nothing).
+  if (!isPollenHigh)
+    return iRecordValue(std::nullopt, std::nullopt);
+  return iRecordValue(false, *isPollenHigh);
+}
+
+uint8_t conditionCode(const WeatherCondition& condition) {
+  constexpr uint32_t kSunnyCode = 1;
+  constexpr uint32_t kSeriesFirstCode = 2;
+  constexpr uint32_t kSeriesLength = 13;
+  constexpr uint32_t kThunderstormFirstCode = 41;
+  constexpr uint32_t kThunderstormVariantCount = 2;
+  constexpr uint32_t kWindBlockLength = 48;
+
+  const uint32_t dayPart = static_cast<uint32_t>(condition.dayPart);
+  uint32_t code = 0;
+  switch (condition.icon) {
+    case WeatherIcon::kNone: code = 0; break;
+    case WeatherIcon::kSunny: code = kSunnyCode; break;
+    case WeatherIcon::kThunderstormLightRain:
+    case WeatherIcon::kThunderstormRain:
+      code = kThunderstormFirstCode + kThunderstormVariantCount * dayPart + (condition.icon == WeatherIcon::kThunderstormRain ? 1 : 0);
+      break;
+    default:
+      code = kSeriesFirstCode + kSeriesLength * dayPart + (static_cast<uint32_t>(condition.icon) - static_cast<uint32_t>(WeatherIcon::kPartlyCloudy));
+      break;
+  }
+  return static_cast<uint8_t>(code + kWindBlockLength * static_cast<uint32_t>(condition.wind));
+}
+
 std::string forecastRecord(uint32_t city, uint32_t weekday, const CityWeather& weather, size_t firstDay) {
   const DailyForecast noData;
   auto forecastDay = [&](size_t day) -> const DailyForecast& {

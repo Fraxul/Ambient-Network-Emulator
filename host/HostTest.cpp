@@ -165,7 +165,7 @@ std::string encodeRecordLine(const std::string& line) {
   else if (kind == "H")
     type = PackedRecordType::kHRecord;
   else if (kind == "I")
-    type = PackedRecordType::kIRecord;
+    type = PackedRecordType::kPollen;
   else
     return "?unknown record kind " + kind;
   return AmbientRecords::packedRecord(type, city, weekday, values);

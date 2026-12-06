@@ -186,8 +186,53 @@ void checkWeatherRecords(Checker& checker) {
     winds.push_back(AmbientRecords::windValue(Wind{static_cast<uint8_t>(5 * i), static_cast<WindDirection>(i)}));
   checker.check(AmbientRecords::packedRecord(AmbientRecords::PackedRecordType::kWind, 30, 1, winds) == R"x(~G"U  !;"V$1%L''(B)]+8,S../I1$2?3ZA)x", "'G' record matches flex_gen vector");
 
-  const uint32_t manifestTypes = AmbientRecords::kManifestForecast | AmbientRecords::kManifestWind | AmbientRecords::kManifestHRecord | AmbientRecords::kManifestIRecord | AmbientRecords::kManifestCityName | AmbientRecords::kManifestSecondTemperature;
+  const uint32_t manifestTypes = AmbientRecords::kManifestForecast | AmbientRecords::kManifestWind | AmbientRecords::kManifestHRecord | AmbientRecords::kManifestPollen | AmbientRecords::kManifestCityName | AmbientRecords::kManifestSecondTemperature;
   checker.check(AmbientRecords::manifestRecord(20, manifestTypes, 5) == "~V %#0 /@@B", "'V' record matches flex_gen vector");
+
+  checker.check(AmbientRecords::pollenValue(true) == 1 && AmbientRecords::pollenValue(false) == 0 && AmbientRecords::pollenValue(std::nullopt) == 15, "pollen values");
+}
+
+// Condition codes against what the display showed for them (docs/FLEX_generator_spec.md
+// section 13).
+void checkConditionCodes(Checker& checker) {
+  struct ConditionVector {
+    const char* description;
+    WeatherCondition condition;
+    uint8_t code;
+  };
+  using Icon = WeatherIcon;
+  using Part = DayPart;
+  using WindLevel = WindIcon;
+  // clang-format off
+  const ConditionVector vectors[] = {
+    {"no icon",                         {Icon::kNone,                      Part::kAllDay,    WindLevel::kNone},    0},
+    {"sunny",                           {Icon::kSunny,                     Part::kAllDay,    WindLevel::kNone},    1},
+    {"sunny ignores the day part",      {Icon::kSunny,                     Part::kMorning,   WindLevel::kNone},    1},
+    {"partly cloudy",                   {Icon::kPartlyCloudy,              Part::kAllDay,    WindLevel::kNone},    2},
+    {"cloudy",                          {Icon::kCloudy,                    Part::kAllDay,    WindLevel::kNone},    3},
+    {"partly cloudy, rain",             {Icon::kPartlyCloudyRain,          Part::kAllDay,    WindLevel::kNone},    5},
+    {"cloudy, rain, snow",              {Icon::kCloudyRainSnow,            Part::kAllDay,    WindLevel::kNone},   11},
+    {"cloudy, light rain, snow",        {Icon::kCloudyLightRainSnow,       Part::kAllDay,    WindLevel::kNone},   13},
+    {"partly cloudy am",                {Icon::kPartlyCloudy,              Part::kMorning,   WindLevel::kNone},   15},
+    {"partly cloudy, rain am",          {Icon::kPartlyCloudyRain,          Part::kMorning,   WindLevel::kNone},   18},
+    {"cloudy, light snow am",           {Icon::kCloudyLightSnow,           Part::kMorning,   WindLevel::kNone},   21},
+    {"cloudy, light rain, snow am",     {Icon::kCloudyLightRainSnow,       Part::kMorning,   WindLevel::kNone},   26},
+    {"partly cloudy pm",                {Icon::kPartlyCloudy,              Part::kAfternoon, WindLevel::kNone},   28},
+    {"cloudy, light rain, light snow pm", {Icon::kCloudyLightRainLightSnow, Part::kAfternoon, WindLevel::kNone},  36},
+    {"cloudy, light rain, snow pm",     {Icon::kCloudyLightRainSnow,       Part::kAfternoon, WindLevel::kNone},   39},
+    {"thunderstorm, light rain",        {Icon::kThunderstormLightRain,     Part::kAllDay,    WindLevel::kNone},   41},
+    {"thunderstorm, rain",              {Icon::kThunderstormRain,          Part::kAllDay,    WindLevel::kNone},   42},
+    {"thunderstorm, light rain am",     {Icon::kThunderstormLightRain,     Part::kMorning,   WindLevel::kNone},   43},
+    {"thunderstorm, rain pm",           {Icon::kThunderstormRain,          Part::kAfternoon, WindLevel::kNone},   46},
+    {"light wind",                      {Icon::kNone,                      Part::kAllDay,    WindLevel::kLight},  48},
+    {"sunny, light wind",               {Icon::kSunny,                     Part::kAllDay,    WindLevel::kLight},  49},
+    {"thunderstorm, rain pm, light wind", {Icon::kThunderstormRain,       Part::kAfternoon, WindLevel::kLight},  94},
+    {"heavy wind",                      {Icon::kNone,                      Part::kAllDay,    WindLevel::kHeavy},  96},
+    {"thunderstorm, rain pm, heavy wind", {Icon::kThunderstormRain,       Part::kAfternoon, WindLevel::kHeavy}, 142},
+  };
+  // clang-format on
+  for (const auto& vector : vectors)
+    checker.check(AmbientRecords::conditionCode(vector.condition) == vector.code, vector.description);
 }
 
 } // namespace
@@ -198,6 +243,7 @@ bool runSelfTest() {
   checkTime(checker);
   checkFrame(checker);
   checkWeatherRecords(checker);
+  checkConditionCodes(checker);
   if (checker.hasPassed())
     LOG_INFO(kTag, "all %u checks passed", static_cast<unsigned>(checker.checkCount()));
   else
