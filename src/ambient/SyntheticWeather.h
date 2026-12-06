@@ -7,20 +7,25 @@
 
 class WeatherTable;
 
-// A synthetic weather pattern for bring-up, designed so that scrolling through the cities on the
-// clock reveals how the display uses each field. For city index c (0-151):
+// A synthetic weather pattern for bring-up: scrolling through the cities on the clock surveys how
+// the display uses each field. Display city number N shows city index c = N - 1 (confirmed on
+// hardware with the first pattern, as was "today" = forecast day 0, icon included).
 //
-// * current temperature = c °F (capped at 149): identifies the slot behind each city on the
-//   display (expected: display number = c + 1);
-// * current condition code = c, day-0 condition = none, condition codes of days 1-7 = c: maps
-//   condition codes to icons, and shows whether "today's" icon is the current or the day-0 code;
-// * forecast day d: high = 50 + 10·d °F, low = 20 + 10·d °F: shows which forecast days the display
-//   presents as today and tomorrow;
-// * second temperature ('K') = 100 - c °F;
-// * wind ('G'): speed c, direction c mod 17 (16 = calm);
-// * 'H' value = c mod 22; 'I' flags = bit 0 and bit 1 of c: whichever drives the pollen icon
-//   shows up as its own on/off pattern across the cities;
-// * name = "TEST CITY INDEX nnn".
+// For city index c (0-151):
+//
+// * current temperature = c °F (the encoder caps it at 126 °F);
+// * forecast day d: high = 50 + 10·d °F, low = 20 + 10·d °F (today 50/20, tomorrow 60/30);
+// * condition codes: today (day 0) = 2c, tomorrow and later days = 2c + 1, so cities 1-72 show
+//   every raw code 0-143 once (codes past 143 are sent as "none");
+// * one candidate field for the high-pollen icon is swept per block of cities while the others
+//   hold values that did not show the icon in the first pattern:
+//     c  0-21: 'H' value = c                       (others: H 1)
+//     c 22-43: current condition code = c - 22     (others: 1)
+//     c 44-65: second temperature ('K') = 144 - c  (others: 99 °F)
+//     c 66-87: wind speed = c - 66, direction (c - 66) mod 17  (others: speed 1, NNE)
+//     c 88-91: 'I' flags = bits 0 and 1 of c - 88  (others: first set, second clear)
+// * name = city index, the two condition codes shown, and the swept field's value, e.g.
+//   "017 ICON 034 035 H17", "070 ICON 140 141 W04", "100".
 namespace SyntheticWeather {
 
 // UTC offset used for the test pattern's local dates: US Eastern Standard Time.

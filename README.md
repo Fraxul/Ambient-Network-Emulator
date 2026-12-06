@@ -10,13 +10,13 @@ did. Protocol details: [docs/FLEX_generator_spec.md](docs/FLEX_generator_spec.md
 | Path | Contents |
 |---|---|
 | `src/flex/` | FLEX codewords (`FlexCodeword`), frame assembly (`FlexFrameBuilder`), frame timing on the UTC grid (`FlexFrameTime`), PARLIO transmitter (`FlexTransmitter`, ESP-only) |
-| `src/ambient/` | Ambient record encoders (`AmbientRecords`), per-frame message composition (`BroadcastScheduler`) from `IRecordSource`s such as `TimeSyncSource` |
+| `src/ambient/` | Ambient record encoders (`AmbientRecords`), per-frame message composition (`BroadcastScheduler`) from `IRecordSource`s (`TimeSyncSource`, `WeatherBroadcastSource`), city weather model and store (`CityWeather`, `WeatherTable`), bring-up test pattern (`SyntheticWeather`) |
 | `src/common/` | UTC calendar math, logging shim |
 | `src/SelfTest.cpp` | spec test vectors; runs at boot and on the host |
-| `host/` | host-side tests and bring-up tools |
+| `host/` | host-side tests and bring-up tools; `simulate_weather.py` streams the generated frames into the emulated PIC and checks its `~QW` replies |
 
-New payload types (weather) are added as further `IRecordSource`s registered with the
-`BroadcastScheduler` after the `TimeSyncSource`.
+Weather is produced into the `WeatherTable` (for now by `SyntheticWeather`) and broadcast
+independently by `WeatherBroadcastSource`, which cycles through every city's records.
 
 ## Building
 

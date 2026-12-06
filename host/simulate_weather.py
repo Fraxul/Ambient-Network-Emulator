@@ -25,7 +25,7 @@ SCENARIOS = [
     (dt.datetime(2026, 12, 6, 2, 0, 0), "before 11:00 UTC, local (UTC-5) date is a day behind"),
     (dt.datetime(2026, 12, 6, 10, 59, 0), "crossing the 11:00 UTC daily rollover"),
 ]
-CITIES = [0, 1, 21, 22, 75, 129, 130, 136, 137, 150, 151]
+CITIES = [0, 1, 21, 22, 43, 44, 65, 66, 71, 72, 87, 91, 92, 129, 137, 151]
 EASTERN_ZONE_INDEX = 1   # the user's clock
 QW_PAYLOAD_LENGTH = 56
 
@@ -54,20 +54,39 @@ def forecast_temperature_reported(deg_f) -> int:
 
 def expected_city(c: int):
     """Field values the PIC should report for city c under the synthetic test pattern."""
-    r = c % 17
-    h = c % 22
+    # Neutral values, then the field swept in c's block (see src/ambient/SyntheticWeather.h).
+    h, current_code, second, speed, direction, first_flag, second_flag = 1, 1, 99, 1, 1, 1, 0
+    suffix = ""
+    if c < 22:
+        h = c
+        suffix = f" H{c:02d}"
+    elif c < 44:
+        current_code = c - 22
+        suffix = f" C{current_code:02d}"
+    elif c < 66:
+        second = 144 - c
+        suffix = f" K{second:03d}"
+    elif c < 88:
+        speed, direction = c - 66, (c - 66) % 17
+        suffix = f" W{speed:02d}"
+    elif c < 92:
+        first_flag, second_flag = (c - 88) & 1, ((c - 88) >> 1) & 1
+        suffix = f" I{first_flag}{second_flag}"
+    today_code = 2 * c if 2 * c <= 143 else 0xFF
+    later_code = 2 * c + 1 if 2 * c + 1 <= 143 else 0xFF
+    name = f"{c:03d}" + (f" ICON {today_code:03d} {later_code:03d}" if today_code != 0xFF else "") + suffix
     return {
-        "current": min(c, 149) & 0xFF,
-        "second": (100 - c) & 0xFF,
-        "current_code": condition_map(c),
+        "current": min(c, 126),
+        "second": second,
+        "current_code": condition_map(current_code),
         # forecast day k -> (high, low, condition) as reported
         "days": [(forecast_temperature_reported(50 + 10 * k), forecast_temperature_reported(20 + 10 * k),
-                  condition_map(0xFF if k == 0 else c)) for k in range(8)],
-        "name": f"TEST CITY INDEX {c:03d}".ljust(25).encode(),
-        "wind_speed": c if c <= 199 else 0xFF,
-        "wind_direction": (r >> 1) + 2 if r <= 15 else 1,
+                  condition_map(today_code if k == 0 else later_code)) for k in range(8)],
+        "name": name.ljust(25).encode(),
+        "wind_speed": speed,
+        "wind_direction": (direction >> 1) + 2 if direction <= 15 else 1,
         "h": h if h <= 19 else 0xFF,
-        "i": (0 if c & 1 else 1) | (0 if c & 2 else 2),
+        "i": (0 if first_flag else 1) | (0 if second_flag else 2),
     }
 
 

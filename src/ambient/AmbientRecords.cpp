@@ -22,6 +22,12 @@ namespace {
   constexpr uint32_t kUnchangedHRecordValue = 31;
   constexpr uint32_t kUnchangedIRecordFlag = 3;
 
+  // Current-temperature bytes (°F + 105). The PIC accepts 4-254, but hands °F to the display as a
+  // signed byte: 127 °F and up show as "no data" or as negative temperatures (seen on hardware).
+  constexpr int32_t kCurrentTemperatureOffset = 105;
+  constexpr int32_t kMinCurrentTemperatureByte = 4;
+  constexpr int32_t kMaxCurrentTemperatureByte = 126 + kCurrentTemperatureOffset;
+
   constexpr std::array<PackedRecordLayout, 6> kPackedRecordLayouts = {
     {
      {'B', 8, 22},
@@ -145,7 +151,7 @@ uint32_t forecastTemperatureCode(std::optional<int16_t> degreesF) {
 uint32_t currentTemperatureByte(std::optional<int16_t> degreesF) {
   if (!degreesF)
     return 0xFF;
-  return static_cast<uint32_t>(std::clamp<int32_t>(*degreesF + 105, 4, 254));
+  return static_cast<uint32_t>(std::clamp<int32_t>(*degreesF + kCurrentTemperatureOffset, kMinCurrentTemperatureByte, kMaxCurrentTemperatureByte));
 }
 
 uint32_t windValue(const std::optional<Wind>& wind) {

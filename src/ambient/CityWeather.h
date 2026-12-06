@@ -12,10 +12,12 @@
 // confirmed on the display.
 //
 // The display shows, for the selected city: the current temperature, today's and tomorrow's
-// high/low, a weather icon for each of the two days, and a "high pollen" icon.
+// high/low and weather icons (forecast days 0 and 1), a "high pollen" icon, and the name. Without a
+// current temperature it shows "IN NETWORK-PLS WAIT 1 HR" in place of the name. (Confirmed on
+// hardware; the current condition code is not shown as an icon.)
 
-// Condition codes are 8-bit values (0-143 are meaningful to the PIC). Their meaning is still being
-// mapped out on the display; see SyntheticWeather.
+// Condition codes are 8-bit values (0-143 are meaningful to the PIC); kNoConditionCode shows no
+// icon. Their meaning is still being mapped out on the display; see SyntheticWeather.
 constexpr uint8_t kNoConditionCode = 0xFF;
 
 // 16 compass points plus calm, in the order the 'G' record encodes them [I].
@@ -65,7 +67,7 @@ struct CityWeather {
   int64_t forecastStartUnixDay = 0;
   std::array<DailyForecast, kForecastDayCount> days;
 
-  std::optional<int16_t> currentTemperatureF; // 1 °F steps, -101 to +149 °F
+  std::optional<int16_t> currentTemperatureF; // 1 °F steps, -101 to +126 °F
   uint8_t currentConditionCode = kNoConditionCode;
 
   // Fields the PIC stores whose meaning on the display is not known yet. Missing values leave the
@@ -76,7 +78,7 @@ struct CityWeather {
   std::optional<bool> iRecordFirstFlag; // 'I' record [I]
   std::optional<bool> iRecordSecondFlag;
 
-  // Up to 25 characters 0x20-0x7D. The display has its own city names, but the PIC stores and
-  // reports this one. Empty: no 'J' record is sent.
+  // Up to 25 characters 0x20-0x7D, shown as text on the display (its city menu has its own list
+  // of names). Empty: no 'J' record is sent.
   std::string name;
 };

@@ -190,9 +190,8 @@ Payload rules:
    anything else in the frame that carries the first time sync, and repeat data periodically.**
 5. The PIC wipes all weather at power-up, so the generator should cycle the full data set
    continuously (e.g. time every minute; each city's `A` record every few minutes).
-6. City index ↔ city on the display: defined by the display MCU (unknown). Send distinct
-   values to several indices and look at the clock, or watch the display's `~QW c` queries on
-   the PIC's TX line (§10).
+6. City index ↔ city on the display: menu number N = city index N − 1, cities in alphabetical
+   order by state, then city (1 = AK, Anchorage … 152 = WY, Cheyenne) [H] (§13).
 
 Bandwidth: one frame carries ~245 chars ≈ 6 `A` records (35 chars each) or a 152-city `B` set
 (221 chars). All 152 cities' `A` records take ~26 frames ≈ 49 s.
@@ -282,3 +281,47 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
   `<year−2000> <month> <day> <local hour> <minute> 00 00 <checksum> 01`, with checksum =
   (0x2D + sum of the first seven bytes) & 0xFF. Before any time sync: `00 00 00 00 00 00 2D 01`.
   Example: 2026-12-05 13:05 local → `1A 0C 05 0D 05 00 00 6A 01`.
+
+## 13. Weather on hardware (2026-12-06)
+
+The first synthetic pattern (commit `bf8c4b5`, every city reports its own index) on the display:
+
+* **City numbering:** menu number N shows city index N − 1, for all 152 cities [H].
+* **Name:** the `J` name is shown as the selected city's text line [H].
+* **Days:** "today" = forecast day 0, "tomorrow" = day 1, both for high/low and for the icon.
+  Today's icon follows day 0's condition code; the current condition code (rec[0]) is not
+  shown as an icon. The forecast's day 0 must be the city's local date (§8 rule 3) [V][H].
+* **"IN NETWORK-PLS WAIT 1 HR"** replaces the name while the selected city has no valid current
+  temperature (T1 = 0x80/0x81) [H].
+* **Current temperature range:** the PIC reports °F as a signed byte, so 127 °F shows as "no
+  data", and from 130 °F up the display shows negative values (130 → −126). The encoders cap the
+  current and second temperatures at 126 °F [H].
+* **Condition codes** (raw code as broadcast → icons; codes 0–17 plus spot checks).
+  "Light" and plain rain/snow are two visibly different icon variants; 0xFF shows no icon:
+
+  | Code | Icons | Code | Icons |
+  |---|---|---|---|
+  | 0 | none | 10 | cloudy, light rain, light snow |
+  | 1 | sun | 11 | cloudy, rain, snow |
+  | 2 | partly cloudy | 12 | cloudy, rain, light snow |
+  | 3 | cloudy | 13 | cloudy, light rain, snow |
+  | 4 | partly cloudy, light rain | 14 | partly cloudy |
+  | 5 | partly cloudy, rain | 15 | partly cloudy, am |
+  | 6 | cloudy, light rain | 16 | cloudy, am |
+  | 7 | cloudy, rain | 17 | partly cloudy, light rain, am |
+  | 8 | cloudy, light snow | 28 | partly cloudy, pm |
+  | 9 | cloudy, snow | 41 | cloudy, light rain, lightning |
+  | | | 47 | light wind |
+  | | | 96 | heavy wind |
+
+  [I] Hypothesis: raw code = 48·w + k, w = wind (0 none, 1 light, 2 heavy) and k = 0–46 the
+  sky/precipitation icon. The PIC's CM() map (0–0x2F +1, 0x30–0x5E unchanged, 0x5F–0x8F −1)
+  turns the three 48-code blocks into 47-code blocks on the display, so k = 47 of the first two
+  blocks folds onto k = 0 of the next: 47 → light wind alone, 96 → heavy wind alone, as seen.
+* **High-pollen icon:** seen on cities 1 and 11 only (of those checked); in that pattern every
+  candidate field happened to be a multiple of 10 there (H, wind speed and current code 0 / 10,
+  K 100 / 90 °F), so the field is not yet known.
+* **Reception:** city 34 once showed an invalid temperature that was corrected on a later pass.
+
+The second pattern (`SyntheticWeather.h`) lists each city's two condition codes in its name to
+survey every code, and sweeps one candidate pollen field per block of 22 cities.

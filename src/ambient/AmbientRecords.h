@@ -53,7 +53,7 @@ uint32_t picWeekday(int64_t unixDay);
 
 // Value encodings.
 uint32_t forecastTemperatureCode(std::optional<int16_t> degreesF); // 3-93 in 2.5 °F steps, 0 = no data
-uint32_t currentTemperatureByte(std::optional<int16_t> degreesF); // °F + 105, 0xFF = no data
+uint32_t currentTemperatureByte(std::optional<int16_t> degreesF); // °F + 105 for -101 to +126 °F, 0xFF = no data
 uint32_t windValue(const std::optional<Wind>&); // 12 bits: speed * 18 + direction; missing = unchanged
 uint32_t hRecordValue(std::optional<uint8_t>); // 5 bits; missing = unchanged
 uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondFlag); // 2 + 2 bits; missing = unchanged

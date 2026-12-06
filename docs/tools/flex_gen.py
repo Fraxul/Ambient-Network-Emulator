@@ -394,10 +394,13 @@ def temp_code_forecast(deg_f: Optional[float]) -> int:
 
 
 def temp_byte_current(deg_f: Optional[float]) -> int:
-    """Current-temperature byte (RAM 0x3FB[]): degF + 105, 0xFF = no data."""
+    """Current-temperature byte (RAM 0x3FB[]): degF + 105, 0xFF = no data.
+
+    The PIC accepts bytes 4..254 but reports degF to the display as a signed byte, so values are
+    capped at 126 degF (byte 231): 127 degF and up show as no data or negative on the clock."""
     if deg_f is None:
         return 0xFF
-    return max(4, min(254, int(round(deg_f)) + 105))
+    return max(4, min(231, int(round(deg_f)) + 105))
 
 
 def a_record(city: int, weekday: int, highs_f: Sequence[Optional[float]],
