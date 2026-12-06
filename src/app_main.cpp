@@ -1,6 +1,9 @@
 #include "SelfTest.h"
 #include "ambient/BroadcastScheduler.h"
+#include "ambient/SyntheticWeather.h"
 #include "ambient/TimeSyncSource.h"
+#include "ambient/WeatherBroadcastSource.h"
+#include "ambient/WeatherTable.h"
 #include "flex/FlexTransmitter.h"
 
 #include "driver/gpio.h"
@@ -24,6 +27,8 @@ constexpr gpio_num_t kSampleClockPin = GPIO_NUM_14; // PARLIO sample clock, 12.8
 constexpr time_t kBootUnixTime = 1796493600;
 
 TimeSyncSource s_timeSyncSource;
+WeatherTable s_weatherTable;
+WeatherBroadcastSource s_weatherSource(&s_weatherTable);
 BroadcastScheduler s_broadcastScheduler;
 FlexTransmitter s_transmitter;
 
@@ -56,8 +61,14 @@ extern "C" void app_main(void) {
     return;
   }
 
+  // Until weather comes from a weather service, broadcast the synthetic test pattern with
+  // forecasts starting today (US Eastern).
+  SyntheticWeather::fillTestPattern(s_weatherTable, SyntheticWeather::localUnixDay(kBootUnixTime, SyntheticWeather::kTestPatternUTCOffsetHours));
+  ESP_LOGI(kTag, "weather table filled with the synthetic test pattern (%u records per pass)", static_cast<unsigned>(s_weatherSource.recordsPerPass()));
+
   s_timeSyncSource.setDaylightSavingTime(false);
   s_broadcastScheduler.addRecordSource(&s_timeSyncSource);
+  s_broadcastScheduler.addRecordSource(&s_weatherSource);
 
   FlexTransmitter::Config config;
   config.fskOut1Pin = kFSKOut1Pin;

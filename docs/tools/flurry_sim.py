@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flex_gen as fg                     # noqa: E402
 from pic18emu import PIC18, FCY, EEPROM24AA128   # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.abspath(__file__))   # flurry_full.bin and the EEPROM dump live here
 CYC_PER_BIT = FCY // fg.BIT_RATE          # 1536
 CYC_PER_FRAME = CYC_PER_BIT * fg.BITS_PER_FRAME
 

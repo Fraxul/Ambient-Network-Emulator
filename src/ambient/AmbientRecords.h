@@ -1,13 +1,18 @@
 #pragma once
 
+#include "ambient/CityWeather.h"
 #include "flex/FlexAddress.h"
 #include "flex/FlexFrameTime.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 // Encoders for the Ambient Information Network payload records understood by the Flurry's PIC
-// (docs/FLEX_generator_spec.md section 8; reference: docs/tools/flex_gen.py).
+// (docs/FLEX_generator_spec.md section 8, docs/Broadcast_data_format.md; reference:
+// docs/tools/flex_gen.py).
 namespace AmbientRecords {
 
 // The two FLEX long addresses the Flurry listens to.
@@ -18,8 +23,13 @@ constexpr FlexAddress kPersonalAddress{0x0012A1, 0x1FFFD9}; // personal messages
 constexpr char kFirstRecordCharacter = 0x20;
 constexpr char kLastRecordCharacter = 0x7D;
 
+// City slots in the PIC; the display numbers them 1-152 (alphabetical by state and city).
+constexpr uint32_t kCityCount = 152;
+
 // Base-94 digit: 0-93 -> 0x20-0x7D.
 char base94Digit(uint32_t value);
+
+// ---- Time ----
 
 // Length of a time record, in characters.
 constexpr size_t kTimeRecordLength = 14;
@@ -30,5 +40,74 @@ constexpr size_t kTimeRecordLength = 14;
 // DST-capable time zones.
 // Must be the first record of its message.
 std::string timeRecord(const FlexFrameTime&, uint32_t maxAgeMinutes, bool isDaylightSavingTime);
+
+// ---- Weather records ----
+//
+// Every '~' record header carries a city index (0-151) and a weekday tag; the PIC rejects the
+// record unless the weekday is today's or yesterday's (UTC). For forecast records the tag also
+// names the day the first forecast day applies to.
+
+// Weekday as the PIC numbers it (Monday = 0 ... Sunday = 6) for a UTC date in days since
+// 1970-01-01.
+uint32_t picWeekday(int64_t unixDay);
+
+// Value encodings.
+uint32_t forecastTemperatureCode(std::optional<int16_t> degreesF); // 3-93 in 2.5 °F steps, 0 = no data
+uint32_t currentTemperatureByte(std::optional<int16_t> degreesF); // °F + 105, 0xFF = no data
+uint32_t windValue(const std::optional<Wind>&); // 12 bits: speed * 18 + direction; missing = unchanged
+uint32_t hRecordValue(std::optional<uint8_t>); // 5 bits; missing = unchanged
+uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondFlag); // 2 + 2 bits; missing = unchanged
+
+// Length of a forecast ('A') record, in characters: header, 30-char body, checksum.
+constexpr size_t kForecastRecordLength = 4 + 30 + 1;
+
+// 'A' record: the full forecast for one city. weather.days[firstDay + d] becomes forecast day d
+// (d = 0-7; days past the end are sent as "no data"), and `weekday` must be the weekday of
+// weather.days[firstDay]. Also carries the current temperature and condition code.
+std::string forecastRecord(uint32_t city, uint32_t weekday, const CityWeather&, size_t firstDay);
+
+// 'J' record: city name (up to 25 characters 0x20-0x7D; padded with spaces).
+std::string cityNameRecord(uint32_t city, uint32_t weekday, const std::string& name);
+
+// Records carrying one packed value per city for a run of consecutive cities.
+enum class PackedRecordType {
+  kCurrentTemperature, // 'B': currentTemperatureByte(), 8 bits
+  kCurrentCondition, // 'C': condition code, 8 bits
+  kSecondTemperature, // 'K': currentTemperatureByte(), 8 bits
+  kWind, // 'G': windValue(), 12 bits
+  kHRecord, // 'H': hRecordValue(), 5 bits
+  kIRecord, // 'I': iRecordValue(), 4 bits
+};
+
+struct PackedRecordLayout {
+  char typeCharacter;
+  uint32_t bitsPerValue;
+  uint32_t citiesPerBody;
+};
+
+const PackedRecordLayout& packedRecordLayout(PackedRecordType);
+
+// Header for `firstCity`, then one 30-character body (plus checksum) per `citiesPerBody`
+// values. A short last body is padded with zero bits, which the PIC stores for the following
+// cities: send whole bodies.
+std::string packedRecord(PackedRecordType, uint32_t firstCity, uint32_t weekday, const std::vector<uint32_t>& values);
+
+// Manifest bits: record types the 'V' record announces as part of the broadcast. When every
+// announced type has arrived for all 152 cities, the PIC flags the data set as complete. D, E and
+// F have no counters and must not be announced.
+enum ManifestType : uint32_t {
+  kManifestForecast = 1u << 3, // 'A'
+  kManifestCurrentTemperature = 1u << 4, // 'B'
+  kManifestCurrentCondition = 1u << 5, // 'C'
+  kManifestWind = 1u << 9, // 'G'
+  kManifestHRecord = 1u << 10, // 'H'
+  kManifestIRecord = 1u << 11, // 'I'
+  kManifestCityName = 1u << 12, // 'J'
+  kManifestSecondTemperature = 1u << 13, // 'K'
+};
+
+// 'V' record: manifest of the broadcast's record types (a mask of ManifestType bits). The PIC
+// drops it when its UTC hour reaches `expiryHourUTC` (0-23).
+std::string manifestRecord(uint32_t expiryHourUTC, uint32_t typeMask, uint32_t weekday);
 
 } // namespace AmbientRecords

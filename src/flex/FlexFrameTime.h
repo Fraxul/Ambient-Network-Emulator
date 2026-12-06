@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/IntegerMath.h"
+
 #include <cstdint>
 
 // Position of one FLEX frame on the UTC time grid.
@@ -14,8 +16,10 @@ public:
   static constexpr uint32_t kCyclesPerHour = 15;
   static constexpr uint32_t kFramesPerHour = kFramesPerCycle * kCyclesPerHour;
   static constexpr uint32_t kFramesPerMinute = 32;
+  static constexpr int64_t kMillisecondsPerDay = 86400 * 1000;
   static_assert(kFramesPerHour * kFrameDurationMs == 3600 * 1000, "frames must tile an hour exactly");
   static_assert(kFramesPerMinute * kFrameDurationMs == 60 * 1000, "frames must tile a minute exactly");
+  static_assert(kMillisecondsPerDay % kFrameDurationMs == 0, "frames must tile a day exactly");
 
   constexpr explicit FlexFrameTime(int64_t frameIndex) :
     m_frameIndex(frameIndex) {}
@@ -27,6 +31,8 @@ public:
 
   int64_t frameIndex() const { return m_frameIndex; }
   int64_t startUnixMs() const { return m_frameIndex * kFrameDurationMs; }
+  // UTC calendar date of the frame, as days since 1970-01-01 (frames never straddle midnight).
+  int64_t unixDay() const { return floorDivide(startUnixMs(), kMillisecondsPerDay); }
 
   // FLEX cycle within the hour, 0-14.
   uint32_t cycle() const { return static_cast<uint32_t>(frameOfHour() / kFramesPerCycle); }

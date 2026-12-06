@@ -25,7 +25,10 @@ set SOURCES=^
   "%ROOT%\src\flex\FlexFrameTime.cpp" ^
   "%ROOT%\src\ambient\AmbientRecords.cpp" ^
   "%ROOT%\src\ambient\BroadcastScheduler.cpp" ^
-  "%ROOT%\src\ambient\TimeSyncSource.cpp"
+  "%ROOT%\src\ambient\SyntheticWeather.cpp" ^
+  "%ROOT%\src\ambient\TimeSyncSource.cpp" ^
+  "%ROOT%\src\ambient\WeatherBroadcastSource.cpp" ^
+  "%ROOT%\src\ambient\WeatherTable.cpp"
 
 cl /nologo /std:c++17 /EHsc /W4 /WX /permissive- /Zc:preprocessor /utf-8 /I "%ROOT%\src" /Fo"%OUT%\\" /Fe"%OUT%\HostTest.exe" %SOURCES% || exit /b 1
 
