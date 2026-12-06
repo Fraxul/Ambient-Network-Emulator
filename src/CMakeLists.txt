@@ -15,4 +15,4 @@ idf_component_register(
     "flex/FlexSampleEncoder.cpp"
     "flex/FlexTransmitter.cpp"
   INCLUDE_DIRS "."
-  PRIV_REQUIRES esp_driver_gpio esp_driver_parlio esp_timer)
+  PRIV_REQUIRES esp_driver_gpio esp_driver_parlio esp_driver_usb_serial_jtag esp_timer vfs)

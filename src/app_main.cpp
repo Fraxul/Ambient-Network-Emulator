@@ -7,7 +7,10 @@
 #include "flex/FlexTransmitter.h"
 
 #include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -38,6 +41,7 @@ constexpr int32_t kTrimSmallStepPPM = 10;
 constexpr int32_t kTrimLargeStepPPM = 50;
 constexpr uint32_t kConsolePollMs = 100;
 constexpr uint32_t kConsoleTaskStackBytes = 3072;
+constexpr uint32_t kUSBSerialJTAGBufferBytes = 256;
 
 // Until NTP is added, the clock starts at a fixed time: 2026-12-05 18:00:00 UTC.
 constexpr time_t kBootUnixTime = 1796493600;
@@ -60,14 +64,45 @@ void configureAlarmOut() {
   gpio_set_level(kAlarmOutPin, 0);
 }
 
-void runConsole(void*) {
-  // Unbuffered; the console VFS stdin returns EOF when no key is waiting (if it blocks instead,
-  // the task simply waits for the next key).
+// Keys can arrive on either console port. stdin is the primary console, UART0 (the USB-to-UART
+// bridge); its VFS read returns EOF when no key is waiting. The native USB port
+// (USB-Serial-JTAG) is the secondary console, which ESP-IDF only writes to. Unless something
+// drains its receive FIFO, the host's writes stall (the terminal hangs), so it is read through
+// its driver.
+void startConsoleInput() {
   std::setvbuf(stdin, nullptr, _IONBF, 0);
+#if CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
+  usb_serial_jtag_driver_config_t usbConfig = {};
+  usbConfig.tx_buffer_size = kUSBSerialJTAGBufferBytes;
+  usbConfig.rx_buffer_size = kUSBSerialJTAGBufferBytes;
+  if (usb_serial_jtag_driver_install(&usbConfig) == ESP_OK) {
+    // Console output to this port must now go through the driver as well. Its writes drop
+    // characters rather than block when no host is reading.
+    usb_serial_jtag_vfs_use_driver();
+  } else {
+    ESP_LOGW(kTag, "USB-Serial-JTAG driver install failed; console keys work on UART0 only");
+  }
+#endif
+}
+
+// The next key from either console port, or EOF.
+int32_t readConsoleKey() {
+#if CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
+  uint8_t byte = 0;
+  if (usb_serial_jtag_is_driver_installed() && usb_serial_jtag_read_bytes(&byte, 1, 0) == 1)
+    return byte;
+#endif
+  const int32_t key = std::getchar();
+  if (key == EOF)
+    std::clearerr(stdin);
+  return key;
+}
+
+void runConsole(void*) {
+  startConsoleInput();
   while (true) {
-    const int32_t key = std::getchar();
+    const int32_t key = readConsoleKey();
     if (key == EOF) {
-      std::clearerr(stdin);
       vTaskDelay(pdMS_TO_TICKS(kConsolePollMs));
       continue;
     }
@@ -90,11 +125,12 @@ void runConsole(void*) {
         s_transmitter.setBitRateTrimPPM(kBitRateTrimPPM);
         break;
       case '?':
-        ESP_LOGI(kTag, "bit-rate trim %+" PRId32 " ppm", trimPPM);
+        // Just print the bit-rate trim.
         break;
       default:
-        break;
+        continue;
     }
+    ESP_LOGI(kTag, "bit-rate trim %+" PRId32 " ppm", s_transmitter.bitRateTrimPPM());
   }
 }
 
