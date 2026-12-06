@@ -24,6 +24,14 @@ New payload types (weather) are added as further `IRecordSource`s registered wit
 * Host tests (MSVC): `host\build_and_test.cmd` builds everything except the transmitter, runs the
   self-test, and compares generated frames bit-for-bit with `docs/tools/flex_gen.py`.
 
+## Formatting
+
+C/C++ is formatted with clang-format 23 and the repo's `.clang-format`. A pre-commit hook rejects
+commits whose staged C/C++ files are not formatted; enable it once per clone with
+`git config core.hooksPath .githooks`. It finds clang-format through `$CLANG_FORMAT`,
+`git config hooks.clangFormat`, `PATH`, or the copy bundled with the VS Code C/C++ extension, and
+warns if that copy is not version 23 (other major versions format differently).
+
 ## Outputs
 
 | GPIO | Signal |

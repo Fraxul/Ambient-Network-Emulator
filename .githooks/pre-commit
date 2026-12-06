@@ -1,0 +1,79 @@
+#!/bin/sh
+# Reject commits whose staged C/C++ files are not formatted with the repo's .clang-format.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Bypass in an emergency:  git commit --no-verify
+#
+# The check formats the staged blob (what will actually be committed), not the working tree, so
+# partially staged files are judged on their staged content.
+#
+# clang-format is looked up in this order: $CLANG_FORMAT, `git config hooks.clangFormat`,
+# clang-format on PATH, then the copy bundled with the VS Code C/C++ extension. Formatting output
+# changes between clang-format major versions; the repo is formatted with major version
+# $expected_major below.
+
+expected_major=23
+
+find_clang_format() {
+  if [ -n "$CLANG_FORMAT" ]; then
+    echo "$CLANG_FORMAT"
+    return
+  fi
+  configured=$(git config --get hooks.clangFormat)
+  if [ -n "$configured" ]; then
+    echo "$configured"
+    return
+  fi
+  if command -v clang-format >/dev/null 2>&1; then
+    echo clang-format
+    return
+  fi
+  # Newest VS Code C/C++ extension first.
+  for candidate in $(ls -d "$HOME"/.vscode/extensions/ms-vscode.cpptools-* 2>/dev/null | sort -r); do
+    for exe in "$candidate/LLVM/bin/clang-format.exe" "$candidate/LLVM/bin/clang-format"; do
+      if [ -x "$exe" ]; then
+        echo "$exe"
+        return
+      fi
+    done
+  done
+}
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp')
+[ -z "$staged" ] && exit 0
+
+clang_format=$(find_clang_format)
+if [ -z "$clang_format" ]; then
+  echo "pre-commit: clang-format not found. Install it, or point CLANG_FORMAT or" >&2
+  echo "  'git config hooks.clangFormat <path>' at it. (git commit --no-verify skips this check.)" >&2
+  exit 1
+fi
+
+version=$("$clang_format" --version 2>/dev/null)
+major=$(echo "$version" | sed -n 's/.*clang-format version \([0-9][0-9]*\).*/\1/p')
+if [ "$major" != "$expected_major" ]; then
+  echo "pre-commit: warning: $clang_format is major version ${major:-unknown}; the repo is formatted" >&2
+  echo "  with clang-format $expected_major, and other versions may format differently." >&2
+fi
+
+unformatted=""
+old_ifs=$IFS
+IFS='
+'
+for file in $staged; do
+  staged_blob=$(git rev-parse ":$file")
+  formatted_blob=$(git cat-file blob "$staged_blob" | "$clang_format" --style=file --assume-filename="$file" | git hash-object --stdin)
+  if [ "$staged_blob" != "$formatted_blob" ]; then
+    unformatted="$unformatted
+  $file"
+  fi
+done
+IFS=$old_ifs
+
+if [ -n "$unformatted" ]; then
+  echo "pre-commit: these staged files are not clang-formatted:$unformatted" >&2
+  echo "Format them, re-stage, and commit again, e.g.:" >&2
+  echo "  \"$clang_format\" -i <files> && git add <files>" >&2
+  exit 1
+fi
+exit 0
