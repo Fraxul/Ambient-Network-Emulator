@@ -22,7 +22,7 @@ void BroadcastScheduler::getFrameBits(const FlexFrameTime& frameTime, FlexFrameB
   if (!m_message.empty()) {
     const FlexFrameBuilder::AddMessageResult result = m_frameBuilder.addMessage(AmbientRecords::kDataAddress, m_message);
     if (result == FlexFrameBuilder::AddMessageResult::kAdded) {
-      LOG_INFO(kTag, "cycle %u frame %u: data message (%zu chars) %s", static_cast<unsigned>(frameTime.cycle()), static_cast<unsigned>(frameTime.frame()), m_message.size(), m_message.c_str());
+      LOG_DEBUG(kTag, "cycle %u frame %u: data message (%zu chars) %s", static_cast<unsigned>(frameTime.cycle()), static_cast<unsigned>(frameTime.frame()), m_message.size(), m_message.c_str());
     } else {
       LOG_ERROR(kTag, "cycle %u frame %u: data message rejected (%d): %s", static_cast<unsigned>(frameTime.cycle()), static_cast<unsigned>(frameTime.frame()), static_cast<int>(result), m_message.c_str());
       m_message.clear();
