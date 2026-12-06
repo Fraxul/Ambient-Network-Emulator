@@ -33,7 +33,7 @@ constexpr gpio_num_t kSampleClockPin = GPIO_NUM_14; // PARLIO sample clock, 12.8
 // Bit-rate trim (ppm, > 0 = faster) matching this unit's PIC crystal; found by sweeping with the
 // console keys below while long weather frames are on air (docs/FLEX_generator_spec.md, bit-clock
 // accuracy).
-constexpr int32_t kBitRateTrimPPM = 0;
+constexpr int32_t kBitRateTrimPPM = 100;
 
 // Console keys for the sweep: '+'/'-' step the trim by 10 ppm, ']'/'[' by 50 ppm, '0' resets it
 // to kBitRateTrimPPM, '?' prints it.
