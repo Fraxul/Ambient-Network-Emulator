@@ -95,11 +95,6 @@ struct Wind {
 
 // ---- City weather ----
 
-struct PollenFlags {
-  bool first = false;
-  bool second = false;
-};
-
 struct DailyForecast {
   // Sent in 2.5 °F steps, -102 to +123 °F.
   std::optional<int16_t> highF;
@@ -121,18 +116,16 @@ struct CityWeather {
 
   std::optional<int16_t> currentTemperatureF; // 1 °F steps, -101 to +126 °F
 
-  // The 'I' record's two flags, which drive the high-pollen icon. How the display combines them
-  // (possibly with other fields) is still being worked out (docs/FLEX_generator_spec.md section 13).
-  // Missing: the PIC keeps its previous value.
-  std::optional<PollenFlags> pollenFlags;
+  // High-pollen icon ('I' record). Missing: the PIC keeps its previous value.
+  std::optional<bool> isPollenHigh;
 
   // Up to 25 characters 0x20-0x7D, shown as text on the display (its city menu has its own list
   // of names). Empty: no 'J' record is sent.
   std::string name;
 
-  // Fields the PIC stores and reports that the display doesn't show directly; K, G and H may
-  // affect the pollen icon (under investigation). Missing values leave the PIC's copy unchanged,
-  // except the second temperature (missing = no data).
+  // Fields the PIC stores and reports but the Flurry's display doesn't use (checked on hardware).
+  // Missing values leave the PIC's copy unchanged, except the second temperature (missing = no
+  // data).
   uint8_t currentConditionCode = kNoConditionCode;
   std::optional<int16_t> secondTemperatureF; // 'K' record, -101 to +126 °F [I]
   std::optional<Wind> wind; // 'G' record [I]

@@ -323,15 +323,13 @@ one block of cities at a time):
   `AmbientRecords::conditionCode(WeatherCondition)`.
 * **Today's icon** comes from day 0's condition code; the current condition code (rec[0]) is not
   shown [H].
-* **High-pollen icon:** not yet understood. Observations (flags = `I` record first, second):
-  * pattern 2, with H 1, K 99 °F, wind 1 NNE: only flags (0, 1) show the icon; (0, 0), (1, 0),
-    (1, 1) don't; with flags (1, 0), sweeping H 0–21, the current condition code 0–21, K 79–100 °F
-    and wind speed 0–21 never shows it;
-  * pattern 3, with H 0, K 0 °F, wind 0 calm: every city shows it, flags (0, 0) and (0, 1) alike;
-  * pattern 1: shown on city 1 (flags 00, H 0, K 100, wind 0 N) and city 11 (flags 01, H 10, K 90,
-    wind 10 SW), not reported on cities 3, 7, 15 (flags 01) nor 5, 9, 13, 17 (flags 00).
-  So with the first flag clear, something among H, K and wind also matters. The pollen experiment
-  pattern (`SyntheticWeather::TestPattern::kPollenExperiment`) varies them one at a time.
-* **Fields with no visible effect:** current condition code (not shown as an icon); `G` (the wind
-  icon is part of the condition code instead). `H` and `K` are not shown directly [H].
+* **High-pollen icon:** shown exactly when the `I` record's first flag is 0 (the PIC reports the
+  inverted flag to the display: `~QW` byte 14 bit 0 = 1). The second flag, H, K, wind and the
+  current condition code make no difference [H: pollen experiment pattern after a clock reboot,
+  12 combinations of H / K / wind / condition × all 4 flag pairs]. Encoded by
+  `AmbientRecords::pollenValue()` with the second flag 0. (Earlier, sparser observations that
+  seemed to show (0, 0) without the icon were taken without rebooting the clock, and are
+  superseded by this test.)
+* **Fields with no visible effect:** current condition code (not shown as an icon), the `I`
+  second flag, `K`, `G` (the wind icon is part of the condition code instead) and `H` [H].
 * **Reception:** city 34 once showed an invalid temperature that was corrected on a later pass.

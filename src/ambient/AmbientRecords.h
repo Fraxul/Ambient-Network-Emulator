@@ -57,7 +57,7 @@ uint32_t currentTemperatureByte(std::optional<int16_t> degreesF); // °F + 105 f
 uint32_t windValue(const std::optional<Wind>&); // 12 bits: speed * 18 + direction; missing = unchanged
 uint32_t hRecordValue(std::optional<uint8_t>); // 5 bits; missing = unchanged
 uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondFlag); // 2 + 2 bits; missing = unchanged
-uint32_t pollenValue(const std::optional<PollenFlags>&); // 'I' value, 2 + 2 bits; missing = unchanged
+uint32_t pollenValue(std::optional<bool> isPollenHigh); // 'I' value; missing = unchanged
 
 // Condition code for what the display should show (mapped on hardware, docs/FLEX_generator_spec.md
 // section 13): code = 48 * wind + k, where k is 0 for no icon, 1 for sunny, 2-14 / 15-27 / 28-40

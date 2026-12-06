@@ -189,7 +189,7 @@ void checkWeatherRecords(Checker& checker) {
   const uint32_t manifestTypes = AmbientRecords::kManifestForecast | AmbientRecords::kManifestWind | AmbientRecords::kManifestHRecord | AmbientRecords::kManifestPollen | AmbientRecords::kManifestCityName | AmbientRecords::kManifestSecondTemperature;
   checker.check(AmbientRecords::manifestRecord(20, manifestTypes, 5) == "~V %#0 /@@B", "'V' record matches flex_gen vector");
 
-  checker.check(AmbientRecords::pollenValue(PollenFlags{false, true}) == 1 && AmbientRecords::pollenValue(PollenFlags{true, false}) == 4 && AmbientRecords::pollenValue(std::nullopt) == 15, "pollen values");
+  checker.check(AmbientRecords::pollenValue(true) == 0 && AmbientRecords::pollenValue(false) == 4 && AmbientRecords::pollenValue(std::nullopt) == 15, "pollen values");
 }
 
 // Condition codes against what the display showed for them (docs/FLEX_generator_spec.md

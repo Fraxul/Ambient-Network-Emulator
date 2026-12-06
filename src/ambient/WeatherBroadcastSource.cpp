@@ -132,7 +132,7 @@ std::string WeatherBroadcastSource::encodePackedRecord(AmbientRecords::PackedRec
         values.push_back(AmbientRecords::hRecordValue(city.hRecordValue));
         break;
       case PackedRecordType::kPollen:
-        values.push_back(AmbientRecords::pollenValue(city.pollenFlags));
+        values.push_back(AmbientRecords::pollenValue(city.isPollenHigh));
         break;
     }
   });

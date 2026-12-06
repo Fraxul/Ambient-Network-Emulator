@@ -173,10 +173,12 @@ uint32_t iRecordValue(std::optional<bool> firstFlag, std::optional<bool> secondF
   return (first << 2) | second;
 }
 
-uint32_t pollenValue(const std::optional<PollenFlags>& flags) {
-  if (!flags)
+uint32_t pollenValue(std::optional<bool> isPollenHigh) {
+  // The display shows the icon exactly when the first flag is clear (the PIC hands it the
+  // inverted flag); the second flag, H, K and wind make no difference (seen on hardware).
+  if (!isPollenHigh)
     return iRecordValue(std::nullopt, std::nullopt);
-  return iRecordValue(flags->first, flags->second);
+  return iRecordValue(!*isPollenHigh, false);
 }
 
 uint8_t conditionCode(const WeatherCondition& condition) {

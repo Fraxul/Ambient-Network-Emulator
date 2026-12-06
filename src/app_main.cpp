@@ -61,9 +61,9 @@ extern "C" void app_main(void) {
     return;
   }
 
-  // Until weather comes from a weather service, broadcast a synthetic test pattern with forecasts
-  // starting today (US Eastern).
-  SyntheticWeather::fillTestPattern(s_weatherTable, SyntheticWeather::TestPattern::kPollenExperiment, SyntheticWeather::localUnixDay(kBootUnixTime, SyntheticWeather::kTestPatternUTCOffsetHours));
+  // Until weather comes from a weather service, broadcast the synthetic test pattern with
+  // forecasts starting today (US Eastern).
+  SyntheticWeather::fillTestPattern(s_weatherTable, SyntheticWeather::localUnixDay(kBootUnixTime, SyntheticWeather::kTestPatternUTCOffsetHours));
   ESP_LOGI(kTag, "weather table filled with the synthetic test pattern (%u records per pass)", static_cast<unsigned>(s_weatherSource.recordsPerPass()));
 
   s_timeSyncSource.setDaylightSavingTime(false);
