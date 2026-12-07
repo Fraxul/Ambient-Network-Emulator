@@ -273,7 +273,8 @@ Firmware at commit `20002e5` on an ESP32-C6 wired per `CLAUDE.md`, driving the r
 * **Crystal vs logic analyzer:** the logic analyzer measures 1.875095 s burst to burst, i.e. the
   ESP32 crystal and the analyzer's timebase differ by ≈49 ppm. Not yet known which one is off;
   check with the oscilloscope on the 12.8 kHz sample clock (GPIO14), or with the clock error
-  against NTP once that is added. The bit-rate budget is ±100 ppm against the PIC's crystal.
+  against NTP, which the `NTP` log tag reports in ppm at every 12-hourly resync. The bit-rate
+  budget is ±100 ppm against the PIC's crystal.
 * **Signal meter flicker:** while weather was being sent, the display's signal meter jumped
   between 3 and 1 bars. Time-sync-only frames never did this. The meter is the PIC's
   per-frame BCH summary (docs/Host_UART_protocol.md, reception quality), and weather frames run

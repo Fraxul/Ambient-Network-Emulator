@@ -1,5 +1,6 @@
 #include "net/WebServer.h"
 
+#include "net/NTPClient.h"
 #include "net/SettingsStore.h"
 #include "net/WebAssets.h"
 #include "net/WiFiManager.h"
@@ -172,9 +173,10 @@ WebServer* serverFor(httpd_req_t* request) { return static_cast<WebServer*>(requ
 
 } // namespace
 
-WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager) :
+WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager, NTPClient* ntpClient) :
   m_settingsStore(settingsStore),
-  m_wifiManager(wifiManager) {}
+  m_wifiManager(wifiManager),
+  m_ntpClient(ntpClient) {}
 
 esp_err_t WebServer::start() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -239,6 +241,13 @@ esp_err_t WebServer::handleGetStatus(httpd_req_t* request) {
   cJSON_AddStringToObject(attempt, "result", attemptResultName(status.attemptResult));
   cJSON_AddStringToObject(attempt, "ssid", status.attemptSSID.c_str());
   cJSON_AddStringToObject(attempt, "message", status.attemptMessage.c_str());
+
+  const NTPClient::Status timeStatus = server->m_ntpClient->status();
+  cJSON* time = cJSON_AddObjectToObject(json.get(), "time");
+  cJSON_AddStringToObject(time, "server", timeStatus.server.c_str());
+  cJSON_AddBoolToObject(time, "hasSynced", timeStatus.hasSynced);
+  if (timeStatus.hasSynced)
+    cJSON_AddNumberToObject(time, "secondsSinceSync", timeStatus.secondsSinceSync);
   return sendJSON(request, json.get());
 }
 
@@ -278,6 +287,7 @@ esp_err_t WebServer::handlePostSettings(httpd_req_t* request) {
   if (result != ESP_OK)
     return sendError(request, "500 Internal Server Error", "Saving the settings failed.");
   ESP_LOGI(kTag, "settings updated");
+  server->m_ntpClient->applySettings();
   return server->sendSettings(request);
 }
 

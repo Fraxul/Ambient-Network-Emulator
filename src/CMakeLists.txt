@@ -22,6 +22,7 @@ idf_component_register(
     "flex/FlexTransmitter.cpp"
     "net/CaptiveDNSResponder.cpp"
     "net/CaptiveDNSServer.cpp"
+    "net/NTPClient.cpp"
     "net/SettingsStore.cpp"
     "net/WebServer.cpp"
     "net/WiFiManager.cpp"

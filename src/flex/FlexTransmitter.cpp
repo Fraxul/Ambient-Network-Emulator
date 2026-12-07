@@ -39,6 +39,15 @@ int64_t currentUnixMicroseconds() {
   return int64_t{now.tv_sec} * 1000000 + now.tv_usec;
 }
 
+// esp_timer_get_time() - Unix time, in microseconds. Both clocks run from the same crystal, so
+// this holds until the system time is stepped (an NTP sync).
+int64_t measureTimerMinusUnixUs() {
+  const int64_t timerBeforeUs = esp_timer_get_time();
+  const int64_t unixNowUs = currentUnixMicroseconds();
+  const int64_t timerAfterUs = esp_timer_get_time();
+  return (timerBeforeUs + timerAfterUs) / 2 - unixNowUs;
+}
+
 } // namespace
 
 esp_err_t FlexTransmitter::start(const Config& config, IFrameSource* frameSource) {
@@ -121,12 +130,9 @@ void FlexTransmitter::run() {
 }
 
 void FlexTransmitter::startStream() {
-  // Relate the esp_timer clock (which times the transmission) to the system's UTC clock. Both
-  // run from the same crystal, so the offset holds until the system time is changed.
-  const int64_t timerBeforeUs = esp_timer_get_time();
-  const int64_t unixNowUs = currentUnixMicroseconds();
-  const int64_t timerAfterUs = esp_timer_get_time();
-  m_timerMinusUnixUs = (timerBeforeUs + timerAfterUs) / 2 - unixNowUs;
+  // Relate the esp_timer clock (which times the transmission) to the system's UTC clock.
+  m_timerMinusUnixUs = measureTimerMinusUnixUs();
+  const int64_t unixNowUs = esp_timer_get_time() - m_timerMinusUnixUs;
 
   const FlexFrameTime firstFrame = FlexFrameTime::firstStartingAtOrAfter((unixNowUs + kStartLeadTimeUs + 999) / 1000);
   m_nextFrameTime = firstFrame;
@@ -166,6 +172,16 @@ void FlexTransmitter::streamUntilRealignmentNeeded() {
     const InFlightFrame completed = m_inFlightFrames[m_inFlightHead];
     m_inFlightHead = (m_inFlightHead + 1) % kBufferCount;
     --m_inFlightCount;
+
+    // Follow changes to the system time. A step (an NTP sync) moves the whole UTC grid: restart
+    // on it. A small correction shows up as drift below and is absorbed by length adjustments.
+    const int64_t timerMinusUnixUs = measureTimerMinusUnixUs();
+    const int64_t clockStepUs = m_timerMinusUnixUs - timerMinusUnixUs; // > 0: the clock moved forward
+    if (clockStepUs > kRealignThresholdUs || clockStepUs < -kRealignThresholdUs) {
+      ESP_LOGI(kTag, "system clock stepped by %+" PRId64 " ms; realigning", clockStepUs / 1000);
+      return;
+    }
+    m_timerMinusUnixUs = timerMinusUnixUs;
 
     // Drift of the completed frame's end against the UTC grid (positive = late), and the drift
     // predicted once the frames still in flight have been sent with their adjustments.

@@ -6,6 +6,7 @@
 #include "ambient/WeatherTable.h"
 #include "flex/FlexTransmitter.h"
 #include "net/CaptiveDNSServer.h"
+#include "net/NTPClient.h"
 #include "net/SettingsStore.h"
 #include "net/WebServer.h"
 #include "net/WiFiManager.h"
@@ -20,7 +21,7 @@
 
 #include <cinttypes>
 #include <cstdio>
-#include <sys/time.h>
+#include <ctime>
 
 namespace {
 
@@ -47,8 +48,8 @@ constexpr uint32_t kConsolePollMs = 100;
 constexpr uint32_t kConsoleTaskStackBytes = 3072;
 constexpr uint32_t kUSBSerialJTAGBufferBytes = 256;
 
-// Until NTP is added, the clock starts at a fixed time: 2026-12-05 18:00:00 UTC.
-constexpr time_t kBootUnixTime = 1796493600;
+// While waiting for the first NTP sync, how often to log that it hasn't happened yet.
+constexpr uint32_t kTimeSyncReminderMs = 30000;
 
 TimeSyncSource s_timeSyncSource;
 WeatherTable s_weatherTable;
@@ -57,7 +58,8 @@ BroadcastScheduler s_broadcastScheduler;
 FlexTransmitter s_transmitter;
 SettingsStore s_settingsStore;
 WiFiManager s_wifiManager(&s_settingsStore);
-WebServer s_webServer(&s_settingsStore, &s_wifiManager);
+NTPClient s_ntpClient(&s_settingsStore);
+WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient);
 CaptiveDNSServer s_captiveDNSServer;
 
 void configureAlarmOut() {
@@ -142,41 +144,39 @@ void runConsole(void*) {
   }
 }
 
-void setBootTime() {
-  const timeval bootTime = {.tv_sec = kBootUnixTime, .tv_usec = 0};
-  settimeofday(&bootTime, nullptr);
-  ESP_LOGI(kTag, "system clock set to 2026-12-05 18:00:00 UTC");
-}
-
-// Settings, Wi-Fi (client network and setup portal), and the configuration web server. A failure
-// here is logged but doesn't stop the broadcast.
-void startNetworking() {
+// Settings, Wi-Fi (client network and setup portal), NTP, and the configuration web server.
+// Failures are logged. Returns whether the NTP client is running: without it the clock is never
+// set, so nothing can be transmitted.
+bool startNetworking() {
   if (s_settingsStore.load() != ESP_OK)
     ESP_LOGE(kTag, "loading settings failed; using defaults");
   if (s_wifiManager.start() != ESP_OK) {
     ESP_LOGE(kTag, "Wi-Fi start failed; no network");
-    return;
+    return false;
   }
+  const bool isNTPRunning = s_ntpClient.start() == ESP_OK;
+  if (!isNTPRunning)
+    ESP_LOGE(kTag, "NTP client start failed");
   if (s_captiveDNSServer.start(s_wifiManager.portalAddress()) != ESP_OK)
     ESP_LOGE(kTag, "captive-portal DNS server start failed");
   if (s_webServer.start() != ESP_OK)
     ESP_LOGE(kTag, "web server start failed");
+  return isNTPRunning;
 }
 
-} // namespace
+// The RTC isn't battery-backed, and the Flurry ignores everything before the first time record, so
+// the broadcast waits for the clock to be set. Meanwhile the clock's signal meter reads zero.
+void waitForTimeSync() {
+  ESP_LOGI(kTag, "waiting for the first NTP sync before transmitting");
+  while (!s_ntpClient.waitForFirstSync(pdMS_TO_TICKS(kTimeSyncReminderMs)))
+    ESP_LOGW(kTag, "still waiting for the time from %s", s_ntpClient.status().server.c_str());
+}
 
-extern "C" void app_main(void) {
-  configureAlarmOut();
-  setBootTime();
-
-  if (!runSelfTest()) {
-    ESP_LOGE(kTag, "self-test failed; not transmitting");
-    return;
-  }
-
+void startBroadcast() {
   // Until weather comes from a weather service, broadcast the synthetic test pattern with
   // forecasts starting today (US Eastern).
-  SyntheticWeather::fillTestPattern(s_weatherTable, SyntheticWeather::localUnixDay(kBootUnixTime, SyntheticWeather::kTestPatternUTCOffsetHours));
+  const int64_t today = SyntheticWeather::localUnixDay(std::time(nullptr), SyntheticWeather::kTestPatternUTCOffsetHours);
+  SyntheticWeather::fillTestPattern(s_weatherTable, today);
   ESP_LOGI(kTag, "weather table filled with the synthetic test pattern (%u records per pass)", static_cast<unsigned>(s_weatherSource.recordsPerPass()));
 
   s_timeSyncSource.setDaylightSavingTime(false);
@@ -191,9 +191,27 @@ extern "C" void app_main(void) {
   config.shouldInvertFSKOut1 = true;
   config.bitRateTrimPPM = kBitRateTrimPPM;
   ESP_ERROR_CHECK(s_transmitter.start(config, &s_broadcastScheduler));
+}
 
-  startNetworking();
+} // namespace
+
+extern "C" void app_main(void) {
+  configureAlarmOut();
+
+  if (!runSelfTest()) {
+    ESP_LOGE(kTag, "self-test failed; not transmitting");
+    return;
+  }
+
+  const bool isNTPRunning = startNetworking();
 
   xTaskCreate(runConsole, "Console", kConsoleTaskStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr);
   ESP_LOGI(kTag, "console: '+'/'-' trim +-%" PRId32 " ppm, ']'/'[' +-%" PRId32 " ppm, '0' reset, '?' show", kTrimSmallStepPPM, kTrimLargeStepPPM);
+
+  if (!isNTPRunning) {
+    ESP_LOGE(kTag, "the clock can't be set; not transmitting");
+    return;
+  }
+  waitForTimeSync();
+  startBroadcast();
 }

@@ -6,6 +6,7 @@ Then open http://localhost:8000/. The API follows src/net/WebServer.h:
 - the scan takes two seconds and returns a fixed list of networks;
 - POST /api/wifi takes three seconds; a password starting with "wrong" fails, anything else succeeds and is
   saved;
+- the clock is set by NTP as soon as the station connects, and again whenever the NTP server changes;
 - --client pretends the page was loaded from the home network instead of the portal.
 """
 
@@ -41,9 +42,12 @@ class Device:
         self.scan_done_at = self.started_at + SCAN_SECONDS
         self.attempt_done_at = None
         self.attempt_password = ""
+        self.synced_at = None
 
     def update(self):
         now = time.monotonic()
+        if self.station["state"] == "connected" and self.synced_at is None:
+            self.synced_at = now
         if self.attempt_done_at is not None and now >= self.attempt_done_at:
             self.attempt_done_at = None
             ssid = self.attempt["ssid"]
@@ -67,7 +71,14 @@ class Device:
             "portal": {"isActive": True, "ssid": "Flurry-3A7F", "address": "192.168.71.1", "clientCount": 1},
             "station": dict(self.station),
             "attempt": dict(self.attempt),
+            "time": self.time_status(),
         }
+
+    def time_status(self):
+        status = {"server": self.settings["ntpServer"], "hasSynced": self.synced_at is not None}
+        if self.synced_at is not None:
+            status["secondsSinceSync"] = int(time.monotonic() - self.synced_at)
+        return status
 
     def public_settings(self):
         settings = {key: value for key, value in self.settings.items() if key != "wifiPassword"}
@@ -140,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
                 if "ntpServer" in body:
                     if not isinstance(body["ntpServer"], str) or not body["ntpServer"].strip():
                         return self.send_json({"error": "The NTP server must be a host name or IP address."}, 400)
+                    if body["ntpServer"].strip() != device.settings["ntpServer"] and device.station["state"] == "connected":
+                        device.synced_at = time.monotonic()
                     device.settings["ntpServer"] = body["ntpServer"].strip()
                 for key, limit in (("latitude", 90), ("longitude", 180)):
                     if key in body:

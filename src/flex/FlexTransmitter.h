@@ -31,8 +31,10 @@
 // - Those gaps accumulate into drift against the UTC grid. Each frame's end is timestamped, and
 //   when the predicted drift exceeds one step (2 FLEX bits, 1.25 ms), a frame is sent 2 bits
 //   shorter (or longer) by trimming (or extending) its leading bit-sync pattern.
-// - If the drift ever exceeds kRealignThresholdUs (stalled pipeline, clock change), the stream is
-//   stopped and restarted on the next frame boundary.
+// - The offset between esp_timer and the system clock is measured again after every frame. If the
+//   system time was stepped by more than kRealignThresholdUs (an NTP sync), or the drift ever
+//   exceeds it (stalled pipeline), the stream is stopped and restarted on the next frame boundary
+//   of the new UTC grid. Smaller corrections are absorbed by the frame length adjustments.
 class FlexTransmitter {
 public:
   struct Config {

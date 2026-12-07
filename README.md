@@ -50,6 +50,13 @@ connectivity checks that iOS/macOS (`captive.apple.com`), Android (`connectivity
 and Windows (`www.msftconnecttest.com`) make on joining a network get the setup page instead of
 their expected answer, and the system shows it as a sign-in page.
 
+## Time
+
+The clock isn't battery-backed, so nothing is transmitted until the first NTP sync after boot. Until
+then the alarm clock's signal meter reads zero, and the setup page says it is waiting for the time.
+After that the device resyncs every 12 hours. A resync that moves the clock by more than 50 ms
+restarts the FLEX stream on the new frame grid, leaving a gap of a few seconds on air.
+
 ## Formatting
 
 C/C++ is formatted with clang-format 23 and the repo's `.clang-format`. A pre-commit hook rejects

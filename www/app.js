@@ -92,6 +92,14 @@ function renderStatus() {
   }
   $("station-summary").textContent = summary;
 
+  const time = status.time;
+  if (time.hasSynced) {
+    const ago = time.secondsSinceSync < 60 ? "just now" : `${formatUptime(time.secondsSinceSync)} ago`;
+    $("time-summary").textContent = `Clock set from ${time.server} ${ago}.`;
+  } else {
+    $("time-summary").textContent = `Waiting for the time from ${time.server}. Nothing is sent to the alarm clock until then.`;
+  }
+
   const footer = $("footer");
   footer.textContent = "";
   const parts = [`Firmware ${status.firmwareVersion}`, `up ${formatUptime(status.uptimeSeconds)}`];

@@ -3,15 +3,16 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
+class NTPClient;
 class SettingsStore;
 class WiFiManager;
 
 // The configuration web server, on port 80 of both the portal and the client network.
 //
-// - GET /api/status: device, portal, and station state, plus the outcome of the latest credentials
-//   submitted with POST /api/wifi.
+// - GET /api/status: device, portal, station, and time-sync state, plus the outcome of the latest
+//   credentials submitted with POST /api/wifi.
 // - GET /api/settings, POST /api/settings: NTP server and location (JSON). The saved Wi-Fi password
-//   is never returned, only whether one is set.
+//   is never returned, only whether one is set. A new NTP server takes effect at once.
 // - POST /api/wifi: {"ssid", "password"} tries a network (WiFiManager::requestConnect). Without
 //   "password", the saved password is reused if the SSID is the saved one.
 // - GET /api/scan: the latest scan results; POST /api/scan starts a new scan.
@@ -22,7 +23,7 @@ class WiFiManager;
 // own page, which makes phones and computers pop up their sign-in window.
 class WebServer {
 public:
-  WebServer(SettingsStore*, WiFiManager*);
+  WebServer(SettingsStore*, WiFiManager*, NTPClient*);
 
   esp_err_t start();
 
@@ -44,5 +45,6 @@ private:
 
   SettingsStore* m_settingsStore;
   WiFiManager* m_wifiManager;
+  NTPClient* m_ntpClient;
   httpd_handle_t m_server = nullptr;
 };
