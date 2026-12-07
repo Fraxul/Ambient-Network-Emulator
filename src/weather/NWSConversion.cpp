@@ -83,6 +83,46 @@ namespace {
     {            "fog",       Sky::kCloudy, false, false, false, false, false},
   };
 
+  // Abbreviations for the clock's 25-character text line, mostly the NWS's own, in the order they
+  // are tried. kJoinWord joins its neighbors with a slash instead.
+  struct Abbreviation {
+    std::string_view word;
+    std::string_view replacement;
+  };
+
+  constexpr std::string_view kJoinWord = "AND";
+
+  constexpr Abbreviation kAbbreviations[] = {
+    {      "SHOWERS", "SHWRS"},
+    {       "CHANCE",   "CHC"},
+    {       "SLIGHT",  "SLGT"},
+    {      kJoinWord,      ""},
+    {"THUNDERSTORMS", "TSTMS"},
+    { "THUNDERSTORM",  "TSTM"},
+    {       "PARTLY",  "PTLY"},
+    {       "MOSTLY", "MSTLY"},
+    {       "LIKELY",  "LKLY"},
+    {     "FREEZING",  "FRZG"},
+    {    "SCATTERED",   "SCT"},
+    {     "ISOLATED", "ISOLD"},
+    {      "DRIZZLE",  "DRZL"},
+    {       "PATCHY", "PTCHY"},
+    {      "BLOWING",  "BLWG"},
+    {        "LIGHT",    "LT"},
+    {        "HEAVY",   "HVY"},
+  };
+
+  // Upper case, without characters the clock can't show (bytes of UTF-8 sequences included).
+  std::string clockText(std::string_view source) {
+    std::string text;
+    for (const char c : source) {
+      if (c < AmbientRecords::kFirstRecordCharacter || c > AmbientRecords::kLastRecordCharacter)
+        continue;
+      text += (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    return text;
+  }
+
   uint8_t parseChance(std::string_view text) {
     uint32_t value = 0;
     for (const char c : text) {
@@ -229,21 +269,61 @@ std::string displayName(const NWSPoint& point) {
   std::string source = point.city;
   if (!point.state.empty())
     source += (source.empty() ? "" : " ") + point.state;
-  std::string name;
-  for (const char c : source) {
-    if (name.size() >= CityWeather::kMaxNameLength)
-      break;
-    // Characters beyond ASCII (UTF-8 sequences) are dropped.
-    if (c < AmbientRecords::kFirstRecordCharacter || c > AmbientRecords::kLastRecordCharacter)
-      continue;
-    name += (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
-  }
-  return name;
+  return clockText(source).substr(0, CityWeather::kMaxNameLength);
 }
 
-CityWeather buildCityWeather(const std::string& name, const std::vector<NWSForecastPeriod>& forecastPeriods, const std::vector<NWSForecastPeriod>& hourlyPeriods, int64_t unixSeconds, int32_t utcOffsetMinutes, const CityWeather* previous) {
+std::string displayText(std::string_view shortForecast) {
+  constexpr size_t kMaxLength = CityWeather::kMaxNameLength;
+  std::vector<std::string> words;
+  const std::string text = clockText(shortForecast);
+  for (size_t position = 0; position < text.size();) {
+    const size_t end = std::min(text.find(' ', position), text.size());
+    if (end > position)
+      words.push_back(text.substr(position, end - position));
+    position = end + 1;
+  }
+  const auto joinedLength = [&] {
+    size_t length = words.empty() ? 0 : words.size() - 1;
+    for (const std::string& word : words)
+      length += word.size();
+    return length;
+  };
+
+  for (const Abbreviation& abbreviation : kAbbreviations) {
+    if (joinedLength() <= kMaxLength)
+      break;
+    for (size_t index = 0; index < words.size(); ++index) {
+      if (words[index] != abbreviation.word)
+        continue;
+      if (abbreviation.word == kJoinWord) {
+        // "RAIN AND SNOW" -> "RAIN/SNOW"
+        if (index == 0 || index + 1 >= words.size())
+          continue;
+        words[index - 1] += "/" + words[index + 1];
+        words.erase(words.begin() + static_cast<ptrdiff_t>(index), words.begin() + static_cast<ptrdiff_t>(index) + 2);
+        --index;
+      } else {
+        words[index] = abbreviation.replacement;
+      }
+    }
+  }
+
+  std::string result;
+  for (const std::string& word : words) {
+    const size_t lengthWithWord = result.size() + (result.empty() ? 0 : 1) + word.size();
+    if (lengthWithWord > kMaxLength) {
+      if (result.empty())
+        result = word.substr(0, kMaxLength); // one word longer than the line
+      break;
+    }
+    result += (result.empty() ? "" : " ") + word;
+  }
+  return result;
+}
+
+CityWeather buildCityWeather(const std::string& fallbackName, const std::vector<NWSForecastPeriod>& forecastPeriods, const std::vector<NWSForecastPeriod>& hourlyPeriods, int64_t unixSeconds, int32_t utcOffsetMinutes, const CityWeather* previous) {
   CityWeather weather;
-  weather.name = name;
+  weather.name = fallbackName;
   const int64_t today = floorDivide(unixSeconds + int64_t{utcOffsetMinutes} * 60, kSecondsPerDay);
   weather.forecastStartUnixDay = today;
 
@@ -289,6 +369,8 @@ CityWeather buildCityWeather(const std::string& name, const std::vector<NWSForec
     if (unixSeconds < period.startUnixSeconds || unixSeconds >= period.endUnixSeconds)
       continue;
     weather.currentTemperatureF = period.temperatureF;
+    if (!period.shortForecast.empty())
+      weather.name = displayText(period.shortForecast);
     weather.currentConditionCode = conditionCodeFor(period, /*shouldUseDayParts=*/false);
     weather.wind = Wind{static_cast<uint8_t>(std::min<uint16_t>(period.windSpeedMPH, Wind::kMaxSpeed)), period.windSpeedMPH == 0 ? WindDirection::kCalm : windDirectionFromCompass(period.windDirection)};
     break;

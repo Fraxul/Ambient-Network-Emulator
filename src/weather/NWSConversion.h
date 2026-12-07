@@ -30,9 +30,14 @@ WeatherCondition conditionFromIcon(std::string_view icon, std::optional<uint8_t>
 // "SE" -> WindDirection::kSoutheast; empty or unknown -> kCalm.
 WindDirection windDirectionFromCompass(std::string_view);
 
-// The name the clock shows: "MOUNTAIN TOP PA" (upper case, characters 0x20-0x7D, at most
+// The place as text for the clock: "MOUNTAIN TOP PA" (upper case, characters 0x20-0x7D, at most
 // CityWeather::kMaxNameLength).
 std::string displayName(const NWSPoint&);
+
+// A forecast's short text for the clock's text line, in the same form. Texts that don't fit are
+// shortened with NWS-style abbreviations, one kind at a time until they do ("Slight Chance Rain And
+// Snow Showers" -> "SLGT CHC RAIN/SNOW SHWRS"), then cut after the last whole word that fits.
+std::string displayText(std::string_view shortForecast);
 
 // The weather as of `unixSeconds` at a location whose local time is UTC + `utcOffsetMinutes`.
 //
@@ -42,9 +47,11 @@ std::string displayName(const NWSPoint&);
 //   still has last night's: values missing for a date are taken from `previous` (the weather
 //   built earlier, if any) when it has that date. Failing that, today's icon comes from tonight's
 //   period.
-// * Current temperature, condition and wind come from the hourly period containing `unixSeconds`;
-//   without one, the current temperature is missing (the clock then shows "PLS WAIT").
+// * Current temperature, condition and wind come from the hourly period containing `unixSeconds`,
+//   and so does the text line (the 'J' "city name"): displayText() of its short forecast. Without
+//   such a period the current temperature is missing (the clock then shows "PLS WAIT" in place of
+//   the text) and the text is `fallbackName`.
 // * Pollen is reported as not high: the NWS doesn't forecast it.
-CityWeather buildCityWeather(const std::string& name, const std::vector<NWSForecastPeriod>& forecastPeriods, const std::vector<NWSForecastPeriod>& hourlyPeriods, int64_t unixSeconds, int32_t utcOffsetMinutes, const CityWeather* previous);
+CityWeather buildCityWeather(const std::string& fallbackName, const std::vector<NWSForecastPeriod>& forecastPeriods, const std::vector<NWSForecastPeriod>& hourlyPeriods, int64_t unixSeconds, int32_t utcOffsetMinutes, const CityWeather* previous);
 
 } // namespace NWSConversion

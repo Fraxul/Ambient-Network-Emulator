@@ -275,7 +275,7 @@ void WeatherClient::rebuildTable(int64_t unixSeconds) {
 
   const NWSForecastPeriod* currentPeriod = periodContaining(m_hourlyPeriods, unixSeconds);
   if (weather.currentTemperatureF)
-    ESP_LOGI(kTag, "now %d F; today %s/%s F", *weather.currentTemperatureF, weather.days[0].highF ? std::to_string(*weather.days[0].highF).c_str() : "-", weather.days[0].lowF ? std::to_string(*weather.days[0].lowF).c_str() : "-");
+    ESP_LOGI(kTag, "now %d F, \"%s\"; today %s/%s F", *weather.currentTemperatureF, weather.name.c_str(), weather.days[0].highF ? std::to_string(*weather.days[0].highF).c_str() : "-", weather.days[0].lowF ? std::to_string(*weather.days[0].lowF).c_str() : "-");
   else
     ESP_LOGW(kTag, "no current temperature: the hourly forecast doesn't cover the present");
   {

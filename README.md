@@ -66,8 +66,11 @@ location set on the setup page. The Flurry's data model has 152 cities; the devi
 location's weather in all 152 slots, so whichever city the clock is set to shows it.
 
 * The location is looked up (`/points`) at boot, when it changes, and once a day. That gives the
-  forecast links, the place name shown on the clock (e.g. `MOUNTAIN TOP PA`) and the time zone,
-  which sets the daylight-saving flag in the time records and is saved for the next boot.
+  forecast links, the place name (shown on the setup page), and the time zone, which sets the
+  daylight-saving flag in the time records and is saved for the next boot.
+* The clock's text line (the "city name" record) shows the current hour's short forecast, e.g.
+  `RAIN SHOWERS`, updated every hour. It holds 25 characters, so longer texts are abbreviated the
+  NWS way (`Slight Chance Rain And Snow Showers` -> `SLGT CHC RAIN/SNOW SHWRS`).
 * The 12-hour forecast and the next 48 hours of the hourly forecast are fetched every hour (failed
   fetches are retried after 1 minute, doubling up to 30 minutes). The hourly response is read as a
   stream and the connection dropped after 48 hours, so it never has to fit in memory.

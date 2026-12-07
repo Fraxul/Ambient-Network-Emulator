@@ -444,6 +444,11 @@ void checkNWSConversion(Checker& checker) {
   point.city = "Española";
   point.state = "NM";
   checker.check(NWSConversion::displayName(point) == "ESPAOLA NM", "NWS: display name");
+  checker.check(NWSConversion::displayText("Chance Rain Showers") == "CHANCE RAIN SHOWERS", "NWS text: fits as is");
+  checker.check(NWSConversion::displayText("Slight Chance Snow Showers") == "SLIGHT CHANCE SNOW SHWRS", "NWS text: abbreviated only as far as needed");
+  checker.check(NWSConversion::displayText("Slight Chance Rain And Snow Showers") == "SLGT CHC RAIN/SNOW SHWRS", "NWS text: joined with a slash");
+  checker.check(NWSConversion::displayText("Chance Rain Showers then Chance Rain And Snow Showers") == "CHC RAIN SHWRS THEN CHC", "NWS text: cut at a word");
+  checker.check(NWSConversion::displayText("Supercalifragilisticexpialidocious") == "SUPERCALIFRAGILISTICEXPIA", "NWS text: one long word cut");
   checker.check(NWSConversion::windDirectionFromCompass("WSW") == WindDirection::kWestSouthwest && NWSConversion::windDirectionFromCompass("") == WindDirection::kCalm, "NWS: wind direction");
 }
 

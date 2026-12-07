@@ -293,7 +293,7 @@ int32_t checkNWSFixtures(const std::string& directory) {
   constexpr int64_t kEvening = 1796617800;
   const CityWeather evening = buildCityWeather(name, forecast, hourly, kEvening, kEasternStandardTime, nullptr);
   printCityWeather("evening", evening);
-  checker.check(evening.forecastStartUnixDay == kDecember6 && evening.name == name, "evening: starts today");
+  checker.check(evening.forecastStartUnixDay == kDecember6 && evening.name == "RAIN SHOWERS", "evening: starts today, text from the current hour");
   checker.check(!evening.days[0].highF && evening.days[0].lowF == int16_t{43} && evening.days[0].conditionCode == rainLightWind, "evening: today has tonight's low and icon");
   checker.check(evening.days[1].highF == int16_t{60} && evening.days[1].lowF == int16_t{29} && evening.days[1].conditionCode == lightRainMorningLightWind, "evening: tomorrow");
   checker.check(evening.days[7].highF == int16_t{50} && !evening.days[7].lowF, "evening: last day");
@@ -316,7 +316,7 @@ int32_t checkNWSFixtures(const std::string& directory) {
 
   // Long after the hourly forecast runs out.
   const CityWeather stale = buildCityWeather(name, forecast, hourly, kEvening + 3 * 86400, kEasternStandardTime, nullptr);
-  checker.check(!stale.currentTemperatureF, "stale: no current temperature");
+  checker.check(!stale.currentTemperatureF && stale.name == name, "stale: no current temperature, place name as the text");
   return checker.finish();
 }
 

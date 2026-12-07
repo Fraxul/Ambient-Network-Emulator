@@ -113,7 +113,7 @@ private:
   std::vector<NWSForecastPeriod> m_forecastPeriods;
   std::vector<NWSForecastPeriod> m_hourlyPeriods;
   std::optional<CityWeather> m_lastWeather;
-  std::string m_displayName;
+  std::string m_displayName; // the place, for the clock's text line when there's no hourly forecast
   std::vector<char> m_readBuffer;
 
   mutable std::mutex m_statusMutex; // guards the members below
