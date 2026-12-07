@@ -30,7 +30,6 @@ namespace {
 constexpr const char* kTag = "Main";
 
 // Radio-module interface (see CLAUDE.md, "Electrical interface").
-constexpr gpio_num_t kAlarmOutPin = GPIO_NUM_18; // held low: high reports "radio VBAT low"
 constexpr gpio_num_t kFSKOut1Pin = GPIO_NUM_19;
 constexpr gpio_num_t kFSKOut2Pin = GPIO_NUM_20;
 // Debug outputs.
@@ -74,18 +73,6 @@ WeatherClient s_weatherClient(&s_settingsStore, &s_weatherTable, &s_timeSyncSour
 FirmwareUpdater s_firmwareUpdater(&s_transmitter);
 WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient, &s_weatherClient, &s_firmwareUpdater);
 CaptiveDNSServer s_captiveDNSServer;
-
-void configureAlarmOut() {
-  const gpio_config_t alarmConfig = {
-    .pin_bit_mask = 1ull << kAlarmOutPin,
-    .mode = GPIO_MODE_OUTPUT,
-    .pull_up_en = GPIO_PULLUP_DISABLE,
-    .pull_down_en = GPIO_PULLDOWN_DISABLE,
-    .intr_type = GPIO_INTR_DISABLE,
-  };
-  ESP_ERROR_CHECK(gpio_config(&alarmConfig));
-  gpio_set_level(kAlarmOutPin, 0);
-}
 
 // Keys can arrive on either console port. stdin is the primary console, UART0 (the USB-to-UART
 // bridge); its VFS read returns EOF when no key is waiting. The native USB port
@@ -222,7 +209,6 @@ void startBroadcast() {
 } // namespace
 
 extern "C" void app_main(void) {
-  configureAlarmOut();
   FirmwareUpdater::logRunningImage();
 
   if (!runSelfTest()) {

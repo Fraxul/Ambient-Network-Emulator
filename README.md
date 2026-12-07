@@ -134,7 +134,6 @@ warns if that copy is not version 23 (other major versions format differently).
 |---|---|
 | 19 | FSK Out 1: FLEX bitstream, 1600 bit/s, inverted (the PIC decodes D = NOT FSKO1) |
 | 20 | FSK Out 2: low |
-| 18 | Alarm Out: low |
 | 15 | debug: toggles at every frame boundary (LED) |
 | 14 | debug: PARLIO sample clock, 12.8 kHz (8 samples per bit) |
 
@@ -143,7 +142,7 @@ warns if that copy is not version 23 (other major versions format differently).
 
 | Radio-module pin | ESP32 pin | Direction (ESP32-centric) | Semantics |
 |---|---|---|---|
-| **[1]** Alarm Out | GPIO18 | output | hold **low** (high = "radio VBAT < 1.05 V", reported to the display) |
+| **[1]** Alarm Out | GND | | **must be tied to GND in hardware** -- floating high crashes the radio! (high = "radio VBAT < 1.05 V", treated as a hardware fault) |
 | **[2]** FSK Out 1 (FSKO1) | GPIO19 | **output** | FLEX bitstream |
 | **[3]** FSK Out 2 (FSKO2) | GPIO20 | output | hold **low** (only used in 4-level modes) |
 | **[4]** QC1/QC2 | Not connected | input | slicer quick-charge request; ignore |
