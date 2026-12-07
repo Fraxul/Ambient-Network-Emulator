@@ -7,6 +7,8 @@ Then open http://localhost:8000/. The API follows src/net/WebServer.h:
 - POST /api/wifi takes three seconds; a password starting with "wrong" fails, anything else succeeds and is
   saved;
 - the clock is set by NTP as soon as the station connects, and again whenever the NTP server changes;
+- the forecast "arrives" three seconds after the clock is set or the location changes; a location
+  outside the continental US gets the NWS's 404 error instead;
 - --client pretends the page was loaded from the home network instead of the portal.
 """
 
@@ -43,6 +45,7 @@ class Device:
         self.attempt_done_at = None
         self.attempt_password = ""
         self.synced_at = None
+        self.location_set_at = self.started_at
 
     def update(self):
         now = time.monotonic()
@@ -72,10 +75,30 @@ class Device:
             "station": dict(self.station),
             "attempt": dict(self.attempt),
             "time": self.time_status(),
+            "weather": self.weather_status(),
         }
 
+    def weather_status(self):
+        has_location = self.settings["latitude"] != 0 or self.settings["longitude"] != 0
+        status = {"isRunning": self.synced_at is not None, "hasLocation": has_location, "placeName": "", "forecastOffice": "",
+                  "hasForecast": False, "currentConditions": "", "lastError": ""}
+        if not status["isRunning"] or not has_location:
+            return status
+        since = time.monotonic() - max(self.synced_at, self.location_set_at)
+        if since < 3:
+            return status
+        if not (24 <= self.settings["latitude"] <= 50 and -125 <= self.settings["longitude"] <= -66):
+            status["lastError"] = ("Location lookup failed: the National Weather Service has no forecast for this location (it "
+                                   "covers the US only).")
+            return status
+        status.update(placeName="Mountain Top, PA", forecastOffice="BGM", hasForecast=True, secondsSinceForecast=int(since - 3),
+                      currentTemperatureF=47, currentConditions="Rain Showers", todayLowF=43)
+        return status
+
     def time_status(self):
-        status = {"server": self.settings["ntpServer"], "hasSynced": self.synced_at is not None}
+        status = {"server": self.settings["ntpServer"], "hasSynced": self.synced_at is not None,
+                  "timeZone": "America/New_York" if self.synced_at is not None else "", "isTimeZoneKnown": True,
+                  "isDaylightSavingTime": False}
         if self.synced_at is not None:
             status["secondsSinceSync"] = int(time.monotonic() - self.synced_at)
         return status
@@ -159,6 +182,8 @@ class Handler(BaseHTTPRequestHandler):
                         value = body[key]
                         if not isinstance(value, (int, float)) or abs(value) > limit:
                             return self.send_json({"error": f"{key.title()} must be a number from -{limit} to {limit}."}, 400)
+                        if round(value, 6) != device.settings[key]:
+                            device.location_set_at = time.monotonic()
                         device.settings[key] = round(value, 6)
                 return self.send_json(device.public_settings())
             if path == "/api/wifi":

@@ -13,12 +13,17 @@ struct DeviceSettings {
   static constexpr size_t kMaxSSIDLength = 32; // 802.11 limit
   static constexpr size_t kMaxWiFiPasswordLength = 64; // WPA2: 63-character passphrase or 64 hex digits
   static constexpr size_t kMaxNTPServerLength = 253; // longest DNS name
+  static constexpr size_t kMaxTimeZoneLength = 64;
 
   std::string wifiSSID; // empty: no client network configured
   std::string wifiPassword;
   std::string ntpServer = kDefaultNTPServer;
   int32_t latitudeMicrodegrees = 0; // north positive
   int32_t longitudeMicrodegrees = 0; // east positive
+  // Not set by the user: the IANA time zone the National Weather Service reports for the location
+  // (e.g. "America/New_York"), remembered so the clock's daylight-saving flag is right from boot.
+  // Empty until the first lookup.
+  std::string timeZone;
 };
 
 // Keeps DeviceSettings in NVS (namespace "settings"). NVS is untouched by reflashing the app, so

@@ -19,7 +19,19 @@ IRecordSource::Continuation TimeSyncSource::appendRecords(const FlexFrameTime& f
     return Continuation::kContinue;
   }
 
-  message += AmbientRecords::timeRecord(frameTime, m_maxAgeMinutes, m_isDaylightSavingTime);
+  const std::optional<USTimeZone> zone = timeZone();
+  const bool isDaylightSavingTime = zone && zone->isDaylightSavingTime(frameTime.startUnixMs() / 1000);
+  message += AmbientRecords::timeRecord(frameTime, m_maxAgeMinutes, isDaylightSavingTime);
   m_hasSentFirstRecord = true;
   return isFirstRecord ? Continuation::kEndMessage : Continuation::kContinue;
+}
+
+void TimeSyncSource::setTimeZone(const std::optional<USTimeZone>& zone) {
+  const std::lock_guard<std::mutex> lock(m_timeZoneMutex);
+  m_timeZone = zone;
+}
+
+std::optional<USTimeZone> TimeSyncSource::timeZone() const {
+  const std::lock_guard<std::mutex> lock(m_timeZoneMutex);
+  return m_timeZone;
 }

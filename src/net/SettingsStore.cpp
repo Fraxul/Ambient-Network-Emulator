@@ -18,6 +18,7 @@ constexpr const char* kWiFiPasswordKey = "wifi_password";
 constexpr const char* kNTPServerKey = "ntp_server";
 constexpr const char* kLatitudeKey = "latitude_udeg";
 constexpr const char* kLongitudeKey = "longitude_udeg";
+constexpr const char* kTimeZoneKey = "time_zone";
 
 // Reads a string key into `value`; leaves it unchanged if the key is missing.
 esp_err_t readString(nvs_handle_t handle, const char* key, std::string& value) {
@@ -53,6 +54,8 @@ esp_err_t writeSettings(const DeviceSettings& settings) {
   if (result == ESP_OK)
     result = nvs_set_i32(handle, kLongitudeKey, settings.longitudeMicrodegrees);
   if (result == ESP_OK)
+    result = nvs_set_str(handle, kTimeZoneKey, settings.timeZone.c_str());
+  if (result == ESP_OK)
     result = nvs_commit(handle);
   nvs_close(handle);
   ESP_RETURN_ON_ERROR(result, kTag, "writing settings failed");
@@ -86,13 +89,15 @@ esp_err_t SettingsStore::load() {
       result = readInt32(handle, kLatitudeKey, settings.latitudeMicrodegrees);
     if (result == ESP_OK)
       result = readInt32(handle, kLongitudeKey, settings.longitudeMicrodegrees);
+    if (result == ESP_OK)
+      result = readString(handle, kTimeZoneKey, settings.timeZone);
     nvs_close(handle);
     ESP_RETURN_ON_ERROR(result, kTag, "loading settings failed");
   }
   if (settings.ntpServer.empty())
     settings.ntpServer = DeviceSettings::kDefaultNTPServer;
 
-  ESP_LOGI(kTag, "Wi-Fi network \"%s\", NTP server %s, location %.6f, %.6f", settings.wifiSSID.c_str(), settings.ntpServer.c_str(), settings.latitudeMicrodegrees / 1e6, settings.longitudeMicrodegrees / 1e6);
+  ESP_LOGI(kTag, "Wi-Fi network \"%s\", NTP server %s, location %.6f, %.6f, time zone \"%s\"", settings.wifiSSID.c_str(), settings.ntpServer.c_str(), settings.latitudeMicrodegrees / 1e6, settings.longitudeMicrodegrees / 1e6, settings.timeZone.c_str());
   std::lock_guard lock(m_mutex);
   m_settings = std::move(settings);
   return ESP_OK;

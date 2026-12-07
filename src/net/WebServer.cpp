@@ -2,6 +2,7 @@
 
 #include "net/NTPClient.h"
 #include "net/SettingsStore.h"
+#include "net/WeatherClient.h"
 #include "net/WebAssets.h"
 #include "net/WiFiManager.h"
 
@@ -173,10 +174,11 @@ WebServer* serverFor(httpd_req_t* request) { return static_cast<WebServer*>(requ
 
 } // namespace
 
-WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager, NTPClient* ntpClient) :
+WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager, NTPClient* ntpClient, WeatherClient* weatherClient) :
   m_settingsStore(settingsStore),
   m_wifiManager(wifiManager),
-  m_ntpClient(ntpClient) {}
+  m_ntpClient(ntpClient),
+  m_weatherClient(weatherClient) {}
 
 esp_err_t WebServer::start() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -248,6 +250,28 @@ esp_err_t WebServer::handleGetStatus(httpd_req_t* request) {
   cJSON_AddBoolToObject(time, "hasSynced", timeStatus.hasSynced);
   if (timeStatus.hasSynced)
     cJSON_AddNumberToObject(time, "secondsSinceSync", timeStatus.secondsSinceSync);
+
+  const WeatherClient::Status weatherStatus = server->m_weatherClient->status();
+  cJSON_AddStringToObject(time, "timeZone", weatherStatus.timeZone.c_str());
+  cJSON_AddBoolToObject(time, "isTimeZoneKnown", weatherStatus.isTimeZoneKnown);
+  cJSON_AddBoolToObject(time, "isDaylightSavingTime", weatherStatus.isDaylightSavingTime);
+
+  cJSON* weather = cJSON_AddObjectToObject(json.get(), "weather");
+  cJSON_AddBoolToObject(weather, "isRunning", weatherStatus.isRunning);
+  cJSON_AddBoolToObject(weather, "hasLocation", weatherStatus.hasLocation);
+  cJSON_AddStringToObject(weather, "placeName", weatherStatus.placeName.c_str());
+  cJSON_AddStringToObject(weather, "forecastOffice", weatherStatus.forecastOffice.c_str());
+  cJSON_AddBoolToObject(weather, "hasForecast", weatherStatus.hasForecast);
+  if (weatherStatus.hasForecast)
+    cJSON_AddNumberToObject(weather, "secondsSinceForecast", weatherStatus.secondsSinceForecast);
+  if (weatherStatus.currentTemperatureF)
+    cJSON_AddNumberToObject(weather, "currentTemperatureF", *weatherStatus.currentTemperatureF);
+  cJSON_AddStringToObject(weather, "currentConditions", weatherStatus.currentConditions.c_str());
+  if (weatherStatus.todayHighF)
+    cJSON_AddNumberToObject(weather, "todayHighF", *weatherStatus.todayHighF);
+  if (weatherStatus.todayLowF)
+    cJSON_AddNumberToObject(weather, "todayLowF", *weatherStatus.todayLowF);
+  cJSON_AddStringToObject(weather, "lastError", weatherStatus.lastError.c_str());
   return sendJSON(request, json.get());
 }
 
@@ -288,6 +312,7 @@ esp_err_t WebServer::handlePostSettings(httpd_req_t* request) {
     return sendError(request, "500 Internal Server Error", "Saving the settings failed.");
   ESP_LOGI(kTag, "settings updated");
   server->m_ntpClient->applySettings();
+  server->m_weatherClient->applySettings();
   return server->sendSettings(request);
 }
 

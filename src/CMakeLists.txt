@@ -14,6 +14,8 @@ idf_component_register(
     "ambient/TimeSyncSource.cpp"
     "ambient/WeatherBroadcastSource.cpp"
     "ambient/WeatherTable.cpp"
+    "common/JSONStreamParser.cpp"
+    "common/USTimeZone.cpp"
     "common/UTCDateTime.cpp"
     "flex/FlexCodeword.cpp"
     "flex/FlexFrameBuilder.cpp"
@@ -24,8 +26,11 @@ idf_component_register(
     "net/CaptiveDNSServer.cpp"
     "net/NTPClient.cpp"
     "net/SettingsStore.cpp"
+    "net/WeatherClient.cpp"
     "net/WebServer.cpp"
     "net/WiFiManager.cpp"
+    "weather/NWSConversion.cpp"
+    "weather/NWSResponseParsers.cpp"
     "${WEB_ASSETS_SOURCE}"
   INCLUDE_DIRS "."
   PRIV_REQUIRES
@@ -34,11 +39,13 @@ idf_component_register(
     esp_driver_parlio
     esp_driver_usb_serial_jtag
     esp_event
+    esp_http_client
     esp_http_server
     esp_netif
     esp_timer
     esp_wifi
     lwip
+    mbedtls
     nvs_flash
     vfs)
 

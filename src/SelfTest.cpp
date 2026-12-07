@@ -2,13 +2,17 @@
 
 #include "ambient/AmbientRecords.h"
 #include "ambient/CityWeather.h"
+#include "common/JSONStreamParser.h"
 #include "common/Log.h"
+#include "common/USTimeZone.h"
 #include "common/UTCDateTime.h"
 #include "flex/FlexCodeword.h"
 #include "flex/FlexFrameBuilder.h"
 #include "flex/FlexFrameTime.h"
 #include "flex/FlexSampleEncoder.h"
 #include "net/CaptiveDNSResponder.h"
+#include "weather/NWSConversion.h"
+#include "weather/NWSResponseParsers.h"
 
 #include <algorithm>
 #include <array>
@@ -336,6 +340,113 @@ void checkCaptiveDNS(Checker& checker) {
   checker.check(length == 12 && response[3] == 0x84, "DNS: other opcodes are not implemented");
 }
 
+// Records every event as "path=value" lines ("path{" / "path}" for containers).
+class JSONEventRecorder final : public JSONStreamParser::Handler {
+public:
+  bool handleValue(const JSONStreamParser& parser, JSONStreamParser::ValueType, const std::string& text) override {
+    m_events += path(parser) + "=" + text + "\n";
+    return true;
+  }
+  bool handleContainerStart(const JSONStreamParser& parser, bool isArray) override {
+    m_events += path(parser) + (isArray ? "[" : "{") + "\n";
+    return true;
+  }
+  bool handleContainerEnd(const JSONStreamParser& parser, bool isArray) override {
+    m_events += path(parser) + (isArray ? "]" : "}") + "\n";
+    return true;
+  }
+  const std::string& events() const { return m_events; }
+
+private:
+  static std::string path(const JSONStreamParser& parser) {
+    std::string text;
+    for (size_t level = 0; level < parser.depth(); ++level)
+      text += "/" + parser.pathElement(level);
+    return text;
+  }
+
+  std::string m_events;
+};
+
+JSONStreamParser::Status parseJSON(const std::string& document, std::string& outEvents, size_t pieceLength = 1) {
+  JSONEventRecorder recorder;
+  JSONStreamParser parser(&recorder);
+  for (size_t position = 0; position < document.size(); position += pieceLength)
+    parser.parse(std::string_view(document).substr(position, pieceLength));
+  const JSONStreamParser::Status status = parser.finish();
+  outEvents = recorder.events();
+  return status;
+}
+
+void checkJSONParser(Checker& checker) {
+  std::string events;
+  // Fed one character at a time, so every state is resumed mid-token.
+  const JSONStreamParser::Status status = parseJSON(R"({"a": [1, -2.5e3, true, null], "b": {"c": "x\"é😀"}, "d": []})", events);
+  checker.check(status == JSONStreamParser::Status::kComplete, "JSON: document parses");
+  checker.check(events == "{\n/a[\n/a/0=1\n/a/1=-2.5e3\n/a/2=true\n/a/3=null\n/a]\n/b{\n/b/c=x\"\xC3\xA9\xF0\x9F\x98\x80\n/b}\n/d[\n/d]\n}\n", "JSON: events, paths and escapes");
+  checker.check(parseJSON("42", events) == JSONStreamParser::Status::kComplete && events == "=42\n", "JSON: top-level number ends with the input");
+  checker.check(parseJSON(R"({"a": 1,})", events) == JSONStreamParser::Status::kError, "JSON: trailing comma rejected");
+  checker.check(parseJSON(R"({"a" 1})", events) == JSONStreamParser::Status::kError, "JSON: missing colon rejected");
+  checker.check(parseJSON(R"([1, 2)", events) == JSONStreamParser::Status::kError, "JSON: truncated document rejected");
+  checker.check(parseJSON(std::string(JSONStreamParser::kMaxDepth + 1, '['), events) == JSONStreamParser::Status::kError, "JSON: excessive nesting rejected");
+  checker.check(parseJSON("\"" + std::string(JSONStreamParser::kMaxStringLength + 10, 'x') + "\"", events, 7) == JSONStreamParser::Status::kComplete && events.size() == JSONStreamParser::kMaxStringLength + 2, "JSON: long strings truncated");
+}
+
+void checkTimeZones(Checker& checker) {
+  const std::optional<USTimeZone> eastern = USTimeZone::fromIANAName("America/New_York");
+  checker.check(eastern && eastern->standardUTCOffsetMinutes == -300 && eastern->observesDaylightSavingTime, "time zone: America/New_York");
+  checker.check(!USTimeZone::fromIANAName("Europe/Paris"), "time zone: non-US zone unknown");
+  if (eastern) {
+    // 2026: DST from 2026-03-08 07:00 UTC to 2026-11-01 06:00 UTC.
+    checker.check(!eastern->isDaylightSavingTime(1772953199) && eastern->isDaylightSavingTime(1772953200), "time zone: DST starts 2:00 EST on the second Sunday of March");
+    checker.check(eastern->isDaylightSavingTime(1793512799) && !eastern->isDaylightSavingTime(1793512800), "time zone: DST ends 2:00 EDT on the first Sunday of November");
+    checker.check(eastern->utcOffsetMinutes(1796148450) == -300 && eastern->utcOffsetMinutes(1783000000) == -240, "time zone: offsets");
+  }
+  const std::optional<USTimeZone> arizona = USTimeZone::fromIANAName("America/Phoenix");
+  checker.check(arizona && !arizona->isDaylightSavingTime(1783000000), "time zone: Arizona has no DST");
+}
+
+void checkNWSConversion(Checker& checker) {
+  int64_t unixSeconds = 0;
+  int32_t offsetMinutes = 0;
+  checker.check(NWS::parseTime("2026-12-06T20:00:00-05:00", unixSeconds, offsetMinutes) && unixSeconds == 1796605200 && offsetMinutes == -300, "NWS: time with offset");
+  checker.check(NWS::parseTime("2026-12-07T01:00:00+00:00", unixSeconds, offsetMinutes) && unixSeconds == 1796605200 && offsetMinutes == 0, "NWS: UTC time");
+  checker.check(!NWS::parseTime("2026-12-07T01:00:00", unixSeconds, offsetMinutes), "NWS: time without offset rejected");
+  checker.check(NWS::parseWindSpeedMPH("14 to 17 mph") == 17 && NWS::parseWindSpeedMPH("5 mph") == 5 && NWS::parseWindSpeedMPH("") == 0, "NWS: wind speed");
+  checker.check(NWS::iconPath("https://api.weather.gov/icons/land/day/rain_showers,40/bkn?size=medium") == "day/rain_showers,40/bkn", "NWS: icon path");
+
+  struct IconVector {
+    const char* icon;
+    std::optional<uint8_t> chance;
+    uint16_t windSpeedMPH;
+    bool shouldUseDayParts;
+    WeatherCondition expected;
+    const char* description;
+  };
+  const IconVector vectors[] = {
+    {                      "day/few", std::nullopt,  5,  true,                                                {WeatherIcon::kSunny},                          "NWS icon: few clouds = sunny"},
+    {                    "night/bkn", std::nullopt,  0, false,                                         {WeatherIcon::kPartlyCloudy},               "NWS icon: mostly cloudy = partly cloudy"},
+    {       "night/rain_showers,100", uint8_t{100}, 17, false,       {WeatherIcon::kCloudyRain, DayPart::kAllDay, WindIcon::kLight},                        "NWS icon: rain showers, breezy"},
+    {      "day/rain_showers,40/bkn",  uint8_t{42}, 17,  true, {WeatherIcon::kCloudyLightRain, DayPart::kMorning, WindIcon::kLight}, "NWS icon: chance of rain, then clouds = light rain am"},
+    {              "day/sct/tsra,60",  uint8_t{60},  0,  true,                {WeatherIcon::kThunderstormRain, DayPart::kAfternoon},       "NWS icon: thunderstorms in the second half = pm"},
+    {"night/rain_showers,30/snow,40",  uint8_t{38},  3, false,                             {WeatherIcon::kCloudyLightRainLightSnow},        "NWS icon: rain then snow = light rain and snow"},
+    {          "day/snow,70/snow,30",  uint8_t{70},  0,  true,                                           {WeatherIcon::kCloudySnow},           "NWS icon: snow in both parts = snow all day"},
+    {                 "day/wind_sct", std::nullopt, 12,  true,     {WeatherIcon::kPartlyCloudy, DayPart::kAllDay, WindIcon::kLight},                                  "NWS icon: windy icon"},
+    {                 "day/blizzard", std::nullopt, 10,  true,       {WeatherIcon::kCloudySnow, DayPart::kAllDay, WindIcon::kHeavy},                                    "NWS icon: blizzard"},
+    {                  "day/unknown", std::nullopt, 30,  true,             {WeatherIcon::kNone, DayPart::kAllDay, WindIcon::kHeavy},                     "NWS icon: unknown icon, wind only"},
+  };
+  for (const IconVector& vector : vectors) {
+    const WeatherCondition condition = NWSConversion::conditionFromIcon(vector.icon, vector.chance, vector.windSpeedMPH, vector.shouldUseDayParts);
+    checker.check(condition.icon == vector.expected.icon && condition.dayPart == vector.expected.dayPart && condition.wind == vector.expected.wind, vector.description);
+  }
+
+  NWSPoint point;
+  point.city = "Española";
+  point.state = "NM";
+  checker.check(NWSConversion::displayName(point) == "ESPAOLA NM", "NWS: display name");
+  checker.check(NWSConversion::windDirectionFromCompass("WSW") == WindDirection::kWestSouthwest && NWSConversion::windDirectionFromCompass("") == WindDirection::kCalm, "NWS: wind direction");
+}
+
 } // namespace
 
 bool runSelfTest() {
@@ -347,6 +458,9 @@ bool runSelfTest() {
   checkWeatherRecords(checker);
   checkConditionCodes(checker);
   checkCaptiveDNS(checker);
+  checkJSONParser(checker);
+  checkTimeZones(checker);
+  checkNWSConversion(checker);
   if (checker.hasPassed())
     LOG_INFO(kTag, "all %u checks passed", static_cast<unsigned>(checker.checkCount()));
   else

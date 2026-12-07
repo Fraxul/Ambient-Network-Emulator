@@ -44,8 +44,9 @@
     </section>
 
     <section class="card" aria-labelledby="services-heading">
-      <h2 id="services-heading">Time and location</h2>
+      <h2 id="services-heading">Time and weather</h2>
       <p id="time-summary" class="summary"></p>
+      <p id="weather-summary" class="summary"></p>
       <form id="settings-form" autocomplete="off">
         <div class="field">
           <label for="ntp-server">NTP server</label>
@@ -61,7 +62,7 @@
             <input id="longitude" name="longitude" type="number" step="any" min="-180" max="180" inputmode="decimal" required>
           </div>
         </div>
-        <p class="subtle">Decimal degrees; north and east are positive.</p>
+        <p class="subtle">Decimal degrees; north and east are positive. Weather comes from the US National Weather Service, so the location must be in the US.</p>
         <button type="submit" id="save-settings">Save</button>
         <p id="settings-message" class="message" role="status"></p>
       </form>

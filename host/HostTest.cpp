@@ -28,6 +28,11 @@
 //       H <city> <weekday> <value>...
 //       I <city> <weekday> <first:second>...
 //       V <expiryHour> <typeMask> <weekday>
+//   HostTest nws <directory>                          check the NWS response parsers and the
+//                                                     conversion to CityWeather against the saved
+//                                                     responses in <directory> (points.json,
+//                                                     forecast.json, hourly.json; see
+//                                                     host/fixtures/nws/README.md)
 
 #include "SelfTest.h"
 #include "ambient/AmbientRecords.h"
@@ -37,10 +42,14 @@
 #include "ambient/WeatherBroadcastSource.h"
 #include "ambient/WeatherTable.h"
 #include "flex/FlexSampleEncoder.h"
+#include "weather/NWSConversion.h"
+#include "weather/NWSResponseParsers.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -198,6 +207,119 @@ int32_t encodeRecords() {
   return 0;
 }
 
+// ---- NWS fixtures ----
+
+class FixtureChecker {
+public:
+  void check(bool condition, const char* description) {
+    if (!condition) {
+      std::fprintf(stderr, "FAILED: %s\n", description);
+      ++m_failureCount;
+    }
+    ++m_checkCount;
+  }
+  int32_t finish() const {
+    std::fprintf(stderr, "NWS fixtures: %u of %u checks passed\n", static_cast<unsigned>(m_checkCount - m_failureCount), static_cast<unsigned>(m_checkCount));
+    return m_failureCount == 0 ? 0 : 1;
+  }
+
+private:
+  uint32_t m_checkCount = 0;
+  uint32_t m_failureCount = 0;
+};
+
+// Feeds a file to a handler in pieces, as the HTTP client does.
+JSONStreamParser::Status parseFile(const std::string& path, JSONStreamParser::Handler* handler) {
+  constexpr size_t kPieceLength = 1000;
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    std::fprintf(stderr, "can't open %s\n", path.c_str());
+    return JSONStreamParser::Status::kError;
+  }
+  const std::string document((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  JSONStreamParser parser(handler);
+  for (size_t position = 0; position < document.size() && parser.status() == JSONStreamParser::Status::kNeedsMoreInput; position += kPieceLength)
+    parser.parse(std::string_view(document).substr(position, kPieceLength));
+  return parser.status() == JSONStreamParser::Status::kStopped ? parser.status() : parser.finish();
+}
+
+std::string formatTemperature(const std::optional<int16_t>& temperature) { return temperature ? std::to_string(*temperature) : std::string("-"); }
+
+void printCityWeather(const char* label, const CityWeather& weather) {
+  std::printf("%s: \"%s\", current %s F, condition %u, start day %lld\n", label, weather.name.c_str(), formatTemperature(weather.currentTemperatureF).c_str(), static_cast<unsigned>(weather.currentConditionCode), static_cast<long long>(weather.forecastStartUnixDay));
+  for (size_t day = 0; day < weather.days.size(); ++day)
+    std::printf("  day %u: high %s, low %s, condition %u\n", static_cast<unsigned>(day), formatTemperature(weather.days[day].highF).c_str(), formatTemperature(weather.days[day].lowF).c_str(), static_cast<unsigned>(weather.days[day].conditionCode));
+}
+
+int32_t checkNWSFixtures(const std::string& directory) {
+  using NWSConversion::buildCityWeather;
+  FixtureChecker checker;
+
+  NWSPointParser pointParser;
+  checker.check(parseFile(directory + "/points.json", &pointParser) == JSONStreamParser::Status::kComplete && pointParser.isComplete(), "points: parsed");
+  const NWSPoint& point = pointParser.point();
+  checker.check(point.forecastURL == "https://api.weather.gov/gridpoints/BGM/73,13/forecast", "points: forecast URL");
+  checker.check(point.hourlyForecastURL == "https://api.weather.gov/gridpoints/BGM/73,13/forecast/hourly", "points: hourly forecast URL");
+  checker.check(point.gridID == "BGM" && point.timeZone == "America/New_York", "points: office and time zone");
+  checker.check(point.city == "Mountain Top" && point.state == "PA", "points: place");
+  const std::string name = NWSConversion::displayName(point);
+  checker.check(name == "MOUNTAIN TOP PA", "points: display name");
+
+  NWSForecastParser forecastParser(20);
+  checker.check(parseFile(directory + "/forecast.json", &forecastParser) == JSONStreamParser::Status::kComplete, "forecast: parsed");
+  const std::vector<NWSForecastPeriod>& forecast = forecastParser.periods();
+  checker.check(forecast.size() == 14, "forecast: 14 periods");
+  if (forecast.size() != 14)
+    return checker.finish();
+  const NWSForecastPeriod& tonight = forecast[0];
+  checker.check(tonight.startUnixSeconds == 1796605200 && tonight.endUnixSeconds == 1796641200 && tonight.utcOffsetMinutes == -300 && !tonight.isDaytime, "forecast: first period times");
+  checker.check(tonight.temperatureF == int16_t{43} && tonight.precipitationChance == uint8_t{100} && tonight.windSpeedMPH == 17 && tonight.windDirection == "SE", "forecast: first period values");
+  checker.check(tonight.icon == "night/rain_showers,100" && tonight.shortForecast == "Rain Showers", "forecast: first period icon");
+  checker.check(forecast[1].isDaytime && forecast[1].temperatureF == int16_t{60}, "forecast: second period");
+
+  NWSForecastParser hourlyParser(48);
+  checker.check(parseFile(directory + "/hourly.json", &hourlyParser) == JSONStreamParser::Status::kStopped, "hourly: stops after 48 periods");
+  const std::vector<NWSForecastPeriod>& hourly = hourlyParser.periods();
+  checker.check(hourly.size() == 48 && hourly[0].temperatureF == int16_t{47} && hourly[1].temperatureF == int16_t{49}, "hourly: periods");
+  NWSForecastParser fullHourlyParser(1000);
+  checker.check(parseFile(directory + "/hourly.json", &fullHourlyParser) == JSONStreamParser::Status::kComplete && fullHourlyParser.periods().size() == 156, "hourly: whole response parses");
+
+  const uint8_t rainLightWind = AmbientRecords::conditionCode({WeatherIcon::kCloudyRain, DayPart::kAllDay, WindIcon::kLight});
+  const uint8_t lightRainMorningLightWind = AmbientRecords::conditionCode({WeatherIcon::kCloudyLightRain, DayPart::kMorning, WindIcon::kLight});
+  constexpr int64_t kDecember6 = 20793;
+  constexpr int32_t kEasternStandardTime = -300;
+
+  // Sunday 2026-12-06 23:30 EST: the forecast starts with tonight.
+  constexpr int64_t kEvening = 1796617800;
+  const CityWeather evening = buildCityWeather(name, forecast, hourly, kEvening, kEasternStandardTime, nullptr);
+  printCityWeather("evening", evening);
+  checker.check(evening.forecastStartUnixDay == kDecember6 && evening.name == name, "evening: starts today");
+  checker.check(!evening.days[0].highF && evening.days[0].lowF == int16_t{43} && evening.days[0].conditionCode == rainLightWind, "evening: today has tonight's low and icon");
+  checker.check(evening.days[1].highF == int16_t{60} && evening.days[1].lowF == int16_t{29} && evening.days[1].conditionCode == lightRainMorningLightWind, "evening: tomorrow");
+  checker.check(evening.days[7].highF == int16_t{50} && !evening.days[7].lowF, "evening: last day");
+  checker.check(evening.currentTemperatureF == int16_t{47} && evening.currentConditionCode == rainLightWind && evening.wind && evening.wind->speed == 17 && evening.wind->direction == WindDirection::kSoutheast, "evening: current conditions");
+  checker.check(evening.isPollenHigh == false, "evening: pollen");
+
+  // The same, built after an earlier fetch that still had today's daytime period.
+  CityWeather afternoon = evening;
+  afternoon.days[0].highF = int16_t{55};
+  afternoon.days[0].conditionCode = AmbientRecords::conditionCode({WeatherIcon::kPartlyCloudy});
+  const CityWeather carried = buildCityWeather(name, forecast, hourly, kEvening, kEasternStandardTime, &afternoon);
+  checker.check(carried.days[0].highF == int16_t{55} && carried.days[0].lowF == int16_t{43} && carried.days[0].conditionCode == afternoon.days[0].conditionCode, "evening: today's high and icon kept from the earlier forecast");
+
+  // Monday 00:30 EST, before the next fetch: the day rolls over.
+  constexpr int64_t kAfterMidnight = kEvening + 3600;
+  const CityWeather monday = buildCityWeather(name, forecast, hourly, kAfterMidnight, kEasternStandardTime, &carried);
+  printCityWeather("after midnight", monday);
+  checker.check(monday.forecastStartUnixDay == kDecember6 + 1 && monday.days[0].highF == int16_t{60} && monday.days[0].lowF == int16_t{29}, "after midnight: today is Monday");
+  checker.check(monday.currentTemperatureF == int16_t{49}, "after midnight: current temperature from the next hour");
+
+  // Long after the hourly forecast runs out.
+  const CityWeather stale = buildCityWeather(name, forecast, hourly, kEvening + 3 * 86400, kEasternStandardTime, nullptr);
+  checker.check(!stale.currentTemperatureF, "stale: no current temperature");
+  return checker.finish();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -209,8 +331,10 @@ int main(int argc, char** argv) {
     return dumpFrames(std::strtoll(argv[2], nullptr, 10), std::strtoll(argv[3], nullptr, 10), DumpContent::kTimeAndWeather, static_cast<int32_t>(std::strtol(argv[4], nullptr, 10)));
   if (argc == 2 && std::strcmp(argv[1], "records") == 0)
     return encodeRecords();
+  if (argc == 3 && std::strcmp(argv[1], "nws") == 0)
+    return checkNWSFixtures(argv[2]);
   if (argc != 1) {
-    std::fprintf(stderr, "usage: HostTest [dump|dump-weather <unixSeconds> <frameCount> | dump-samples <unixSeconds> <frameCount> <trimPPM> | records]\n");
+    std::fprintf(stderr, "usage: HostTest [dump|dump-weather <unixSeconds> <frameCount> | dump-samples <unixSeconds> <frameCount> <trimPPM> | records | nws <directory>]\n");
     return 2;
   }
   return runSelfTest() ? 0 : 1;

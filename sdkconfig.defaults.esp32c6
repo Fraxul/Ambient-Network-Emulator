@@ -10,8 +10,8 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # Sockets: the web server (10 clients plus its listen and control sockets), the captive-portal DNS
-# server, and mDNS.
-CONFIG_LWIP_MAX_SOCKETS=16
+# server, mDNS, SNTP, and the weather client's HTTPS connection.
+CONFIG_LWIP_MAX_SOCKETS=18
 
 # mDNS's debug console commands would pull in the console component.
 # CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set

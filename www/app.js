@@ -68,6 +68,32 @@ function formatUptime(seconds) {
   return `${minutes} min`;
 }
 
+function formatAgo(seconds) {
+  return seconds < 60 ? "just now" : `${formatUptime(seconds)} ago`;
+}
+
+function describeWeather(weather, hasTimeSynced) {
+  if (!weather.hasLocation && weather.isRunning) return "Enter your location below to get the weather.";
+  if (!weather.isRunning) return hasTimeSynced ? "Weather is off." : "Weather starts once the clock is set.";
+  if (!weather.hasForecast) return weather.lastError ? `No weather yet. ${weather.lastError}` : "Getting the forecast…";
+
+  const place = weather.placeName ? ` for ${weather.placeName}` : "";
+  const office = weather.forecastOffice ? ` (${weather.forecastOffice})` : "";
+  let text = `Forecast${place} from the National Weather Service${office} fetched ${formatAgo(weather.secondsSinceForecast)}.`;
+  if (weather.currentTemperatureF !== undefined) {
+    text += ` Now ${weather.currentTemperatureF} °F`;
+    if (weather.currentConditions) text += `, ${weather.currentConditions.toLowerCase()}`;
+    text += ".";
+  } else {
+    text += " No current temperature: the hourly forecast is out of date.";
+  }
+  const high = weather.todayHighF !== undefined ? `${weather.todayHighF}°` : "–";
+  const low = weather.todayLowF !== undefined ? `${weather.todayLowF}°` : "–";
+  text += ` Today ${high} / ${low}.`;
+  if (weather.lastError) text += ` The latest update failed: ${weather.lastError}`;
+  return text;
+}
+
 // ---- Status ----
 
 function renderStatus() {
@@ -94,11 +120,16 @@ function renderStatus() {
 
   const time = status.time;
   if (time.hasSynced) {
-    const ago = time.secondsSinceSync < 60 ? "just now" : `${formatUptime(time.secondsSinceSync)} ago`;
-    $("time-summary").textContent = `Clock set from ${time.server} ${ago}.`;
+    let text = `Clock set from ${time.server} ${formatAgo(time.secondsSinceSync)}.`;
+    if (time.timeZone && time.isTimeZoneKnown)
+      text += ` Time zone ${time.timeZone}, ${time.isDaylightSavingTime ? "daylight saving time" : "standard time"}.`;
+    else if (time.timeZone)
+      text += ` Time zone ${time.timeZone} has no daylight-saving rules here; the clock is told standard time.`;
+    $("time-summary").textContent = text;
   } else {
     $("time-summary").textContent = `Waiting for the time from ${time.server}. Nothing is sent to the alarm clock until then.`;
   }
+  $("weather-summary").textContent = describeWeather(status.weather, time.hasSynced);
 
   const footer = $("footer");
   footer.textContent = "";

@@ -8,6 +8,7 @@
 #include "net/CaptiveDNSServer.h"
 #include "net/NTPClient.h"
 #include "net/SettingsStore.h"
+#include "net/WeatherClient.h"
 #include "net/WebServer.h"
 #include "net/WiFiManager.h"
 
@@ -51,6 +52,10 @@ constexpr uint32_t kUSBSerialJTAGBufferBytes = 256;
 // While waiting for the first NTP sync, how often to log that it hasn't happened yet.
 constexpr uint32_t kTimeSyncReminderMs = 30000;
 
+// Broadcast the synthetic test pattern (SyntheticWeather) instead of weather from the National
+// Weather Service, for testing the display.
+constexpr bool kShouldBroadcastTestPattern = false;
+
 TimeSyncSource s_timeSyncSource;
 WeatherTable s_weatherTable;
 WeatherBroadcastSource s_weatherSource(&s_weatherTable);
@@ -59,7 +64,8 @@ FlexTransmitter s_transmitter;
 SettingsStore s_settingsStore;
 WiFiManager s_wifiManager(&s_settingsStore);
 NTPClient s_ntpClient(&s_settingsStore);
-WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient);
+WeatherClient s_weatherClient(&s_settingsStore, &s_weatherTable, &s_timeSyncSource);
+WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient, &s_weatherClient);
 CaptiveDNSServer s_captiveDNSServer;
 
 void configureAlarmOut() {
@@ -172,14 +178,18 @@ void waitForTimeSync() {
     ESP_LOGW(kTag, "still waiting for the time from %s", s_ntpClient.status().server.c_str());
 }
 
+// Fills the weather table, then starts transmitting. Until the first forecast arrives the table is
+// empty, and the clock shows "IN NETWORK-PLS WAIT 1 HR".
 void startBroadcast() {
-  // Until weather comes from a weather service, broadcast the synthetic test pattern with
-  // forecasts starting today (US Eastern).
-  const int64_t today = SyntheticWeather::localUnixDay(std::time(nullptr), SyntheticWeather::kTestPatternUTCOffsetHours);
-  SyntheticWeather::fillTestPattern(s_weatherTable, today);
-  ESP_LOGI(kTag, "weather table filled with the synthetic test pattern (%u records per pass)", static_cast<unsigned>(s_weatherSource.recordsPerPass()));
+  if (kShouldBroadcastTestPattern) {
+    // Forecasts starting today (US Eastern).
+    const int64_t today = SyntheticWeather::localUnixDay(std::time(nullptr), SyntheticWeather::kTestPatternUTCOffsetHours);
+    SyntheticWeather::fillTestPattern(s_weatherTable, today);
+    ESP_LOGI(kTag, "weather table filled with the synthetic test pattern");
+  } else if (s_weatherClient.start() != ESP_OK) {
+    ESP_LOGE(kTag, "weather client start failed; no weather");
+  }
 
-  s_timeSyncSource.setDaylightSavingTime(false);
   s_broadcastScheduler.addRecordSource(&s_timeSyncSource);
   s_broadcastScheduler.addRecordSource(&s_weatherSource);
 
