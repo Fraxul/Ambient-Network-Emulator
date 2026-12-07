@@ -9,6 +9,11 @@ CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
+# OTA rollback: an image written by an update boots "pending verify" and confirms itself once it is
+# online (app_main.cpp); if it resets before that, the bootloader goes back to the previous image.
+# This is a bootloader setting: changing it needs a USB flash (pio run -t upload).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
 # Sockets: the web server (10 clients plus its listen and control sockets), the captive-portal DNS
 # server, mDNS, SNTP, and the weather client's HTTPS connection.
 CONFIG_LWIP_MAX_SOCKETS=18

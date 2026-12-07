@@ -9,6 +9,9 @@ Then open http://localhost:8000/. The API follows src/net/WebServer.h:
 - the clock is set by NTP as soon as the station connects, and again whenever the NTP server changes;
 - the forecast "arrives" three seconds after the clock is set or the location changes; a location
   outside the continental US gets the NWS's 404 error instead;
+- POST /api/firmware checks the image like the device does (an ESP32-C6 app image of this project
+  that fits the slot); a valid one "installs", the device is unreachable for RESTART_SECONDS, then
+  runs the new version, pending verification for another CONFIRM_SECONDS;
 - --client pretends the page was loaded from the home network instead of the portal.
 """
 
@@ -23,6 +26,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "www")
 SCAN_SECONDS = 2.0
 ATTEMPT_SECONDS = 3.0
+RESTART_SECONDS = 8.0
+CONFIRM_SECONDS = 5.0
+PROJECT_NAME = "ambient-network-emulator"
+MAX_IMAGE_BYTES = 0x1C0000
+ESP32C6_CHIP_ID = 13
 
 NETWORKS = [
     {"ssid": "HomeNet", "rssi": -48, "channel": 6, "isSecure": True},
@@ -46,6 +54,9 @@ class Device:
         self.attempt_password = ""
         self.synced_at = None
         self.location_set_at = self.started_at
+        self.firmware = {"version": "mock", "buildTime": "Dec  7 2026 12:00:00", "partition": "ota_0"}
+        self.unreachable_until = 0.0
+        self.confirmed_at = 0.0
 
     def update(self):
         now = time.monotonic()
@@ -68,7 +79,8 @@ class Device:
         return {
             "deviceName": "Flurry-3A7F",
             "hostname": "flurry-3a7f",
-            "firmwareVersion": "mock",
+            "firmware": dict(self.firmware, projectName=PROJECT_NAME, isPendingVerify=time.monotonic() < self.confirmed_at,
+                             isUpdating=False, maxImageBytes=MAX_IMAGE_BYTES),
             "uptimeSeconds": int(time.monotonic() - self.started_at),
             "isPortalRequest": self.is_portal_request,
             "portal": {"isActive": True, "ssid": "Flurry-3A7F", "address": "192.168.71.1", "clientCount": 1},
@@ -132,9 +144,45 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return body if isinstance(body, dict) else None
 
+    def is_restarting(self):
+        if time.monotonic() < self.device.unreachable_until:
+            self.close_connection = True  # as if the device were offline
+            return True
+        return False
+
+    def install_firmware(self):
+        device = self.device
+        length = int(self.headers.get("Content-Length", "0"))
+        image = self.rfile.read(length)
+        time.sleep(2)  # writing the flash
+        description_offset = 32
+        if len(image) < description_offset + 256 or image[0] != 0xE9 or int.from_bytes(image[32:36], "little") != 0xABCD5432:
+            return self.send_json({"error": "This isn't an ESP32 app image. Upload the build's firmware.bin (not bootloader.bin, partitions.bin, or a merged image)."}, 400)
+        if int.from_bytes(image[12:14], "little") != ESP32C6_CHIP_ID:
+            return self.send_json({"error": "This image is for a different ESP32 chip."}, 400)
+
+        def text(offset, size):
+            start = description_offset + offset
+            return image[start:start + size].split(b"\0")[0].decode("ascii", "replace")
+
+        if text(48, 32) != PROJECT_NAME:
+            return self.send_json({"error": f"This image is for another project (\"{text(48, 32)}\"), not {PROJECT_NAME}."}, 400)
+        if length > MAX_IMAGE_BYTES:
+            return self.send_json({"error": "The file is larger than the 1792 KB firmware slot."}, 400)
+        now = time.monotonic()
+        with device.lock:
+            device.firmware = {"version": text(16, 32), "buildTime": f"{text(96, 16)} {text(80, 16)}",
+                               "partition": "ota_1" if device.firmware["partition"] == "ota_0" else "ota_0"}
+            device.unreachable_until = now + RESTART_SECONDS
+            device.confirmed_at = now + RESTART_SECONDS + CONFIRM_SECONDS
+            device.started_at = now + RESTART_SECONDS
+        return self.send_json({"result": "restarting"})
+
     def do_GET(self):
         path = self.path.split("?")[0]
         device = self.device
+        if path.startswith("/api/") and self.is_restarting():
+            return
         with device.lock:
             device.update()
             if path == "/api/status":
@@ -162,6 +210,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?")[0]
         device = self.device
+        if self.is_restarting():
+            return
+        if path == "/api/firmware":
+            return self.install_firmware()
         with device.lock:
             device.update()
             if path == "/api/scan":

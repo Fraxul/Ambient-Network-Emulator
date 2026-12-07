@@ -67,6 +67,22 @@
         <p id="settings-message" class="message" role="status"></p>
       </form>
     </section>
+
+    <section class="card" aria-labelledby="firmware-heading">
+      <h2 id="firmware-heading">Firmware</h2>
+      <p id="firmware-summary" class="summary"></p>
+      <form id="firmware-form" autocomplete="off">
+        <div class="field">
+          <label for="firmware-file">Update file</label>
+          <input id="firmware-file" type="file" accept=".bin">
+        </div>
+        <p id="firmware-file-info" class="subtle"></p>
+        <progress id="firmware-progress" class="hidden" max="100" value="0"></progress>
+        <button type="submit" id="update-firmware" disabled>Update</button>
+        <p id="firmware-message" class="message" role="status"></p>
+      </form>
+      <p class="subtle">Choose the firmware.bin of a PlatformIO build (in .pio/build/esp32c6/). The alarm clock gets no signal for about a minute while the Flurry updates and restarts.</p>
+    </section>
   </main>
 
   <footer id="footer" class="subtle"></footer>

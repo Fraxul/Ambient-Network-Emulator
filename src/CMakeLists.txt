@@ -24,6 +24,7 @@ idf_component_register(
     "flex/FlexTransmitter.cpp"
     "net/CaptiveDNSResponder.cpp"
     "net/CaptiveDNSServer.cpp"
+    "net/FirmwareUpdater.cpp"
     "net/NTPClient.cpp"
     "net/SettingsStore.cpp"
     "net/WeatherClient.cpp"
@@ -34,6 +35,8 @@ idf_component_register(
     "${WEB_ASSETS_SOURCE}"
   INCLUDE_DIRS "."
   PRIV_REQUIRES
+    app_update
+    bootloader_support
     esp_app_format
     esp_driver_gpio
     esp_driver_parlio

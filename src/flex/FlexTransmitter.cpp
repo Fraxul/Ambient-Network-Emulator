@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <sys/time.h>
 
@@ -121,15 +122,43 @@ void FlexTransmitter::taskEntry(void* transmitter) {
   static_cast<FlexTransmitter*>(transmitter)->run();
 }
 
+bool FlexTransmitter::suspend(uint32_t timeoutMs) {
+  std::unique_lock<std::mutex> lock(m_suspendMutex);
+  m_isSuspendRequested.store(true);
+  const bool isIdle = m_suspendCondition.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this] { return m_isIdle; });
+  if (isIdle)
+    ESP_LOGI(kTag, "suspended");
+  return isIdle;
+}
+
+void FlexTransmitter::resume() {
+  {
+    const std::lock_guard<std::mutex> lock(m_suspendMutex);
+    m_isSuspendRequested.store(false);
+  }
+  m_suspendCondition.notify_all();
+  ESP_LOGI(kTag, "resumed");
+}
+
 void FlexTransmitter::run() {
   while (true) {
-    startStream();
+    waitWhileSuspended();
+    if (!startStream())
+      continue;
     streamUntilRealignmentNeeded();
     stopStream();
   }
 }
 
-void FlexTransmitter::startStream() {
+void FlexTransmitter::waitWhileSuspended() {
+  std::unique_lock<std::mutex> lock(m_suspendMutex);
+  m_isIdle = true;
+  m_suspendCondition.notify_all();
+  m_suspendCondition.wait(lock, [this] { return !m_isSuspendRequested.load(); });
+  m_isIdle = false;
+}
+
+bool FlexTransmitter::startStream() {
   // Relate the esp_timer clock (which times the transmission) to the system's UTC clock.
   m_timerMinusUnixUs = measureTimerMinusUnixUs();
   const int64_t unixNowUs = esp_timer_get_time() - m_timerMinusUnixUs;
@@ -145,6 +174,10 @@ void FlexTransmitter::startStream() {
   const int64_t sleepUs = startTimerUs - esp_timer_get_time() - kBusyWaitUs;
   if (sleepUs > 0)
     vTaskDelay(pdMS_TO_TICKS(sleepUs / 1000));
+  if (m_isSuspendRequested.load()) {
+    ESP_LOGI(kTag, "stream start cancelled for suspend");
+    return false;
+  }
   while (esp_timer_get_time() < startTimerUs) {
   }
 
@@ -159,6 +192,7 @@ void FlexTransmitter::startStream() {
 
   ESP_LOGI(kTag, "stream started at cycle %" PRIu32 " frame %" PRIu32 " (start latency %" PRId64 " us)",
     firstFrame.cycle(), firstFrame.frame(), esp_timer_get_time() - startTimerUs);
+  return true;
 }
 
 void FlexTransmitter::streamUntilRealignmentNeeded() {
@@ -172,6 +206,12 @@ void FlexTransmitter::streamUntilRealignmentNeeded() {
     const InFlightFrame completed = m_inFlightFrames[m_inFlightHead];
     m_inFlightHead = (m_inFlightHead + 1) % kBufferCount;
     --m_inFlightCount;
+
+    // Queue nothing more; stopStream() waits for the frames still in flight.
+    if (m_isSuspendRequested.load()) {
+      ESP_LOGI(kTag, "suspending after the %u frames in flight", static_cast<unsigned>(m_inFlightCount));
+      return;
+    }
 
     // Follow changes to the system time. A step (an NTP sync) moves the whole UTC grid: restart
     // on it. A small correction shows up as drift below and is absorbed by length adjustments.

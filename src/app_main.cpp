@@ -6,6 +6,7 @@
 #include "ambient/WeatherTable.h"
 #include "flex/FlexTransmitter.h"
 #include "net/CaptiveDNSServer.h"
+#include "net/FirmwareUpdater.h"
 #include "net/NTPClient.h"
 #include "net/SettingsStore.h"
 #include "net/WeatherClient.h"
@@ -52,6 +53,11 @@ constexpr uint32_t kUSBSerialJTAGBufferBytes = 256;
 // While waiting for the first NTP sync, how often to log that it hasn't happened yet.
 constexpr uint32_t kTimeSyncReminderMs = 30000;
 
+// A new firmware image confirms itself (cancelling the rollback) once the station has an IP address
+// and the web server is running, so it can be updated again. Checked this often.
+constexpr uint32_t kFirmwareConfirmPollMs = 1000;
+constexpr uint32_t kFirmwareConfirmTaskStackBytes = 3072;
+
 // Broadcast the synthetic test pattern (SyntheticWeather) instead of weather from the National
 // Weather Service, for testing the display.
 constexpr bool kShouldBroadcastTestPattern = false;
@@ -65,7 +71,8 @@ SettingsStore s_settingsStore;
 WiFiManager s_wifiManager(&s_settingsStore);
 NTPClient s_ntpClient(&s_settingsStore);
 WeatherClient s_weatherClient(&s_settingsStore, &s_weatherTable, &s_timeSyncSource);
-WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient, &s_weatherClient);
+FirmwareUpdater s_firmwareUpdater(&s_transmitter);
+WebServer s_webServer(&s_settingsStore, &s_wifiManager, &s_ntpClient, &s_weatherClient, &s_firmwareUpdater);
 CaptiveDNSServer s_captiveDNSServer;
 
 void configureAlarmOut() {
@@ -150,6 +157,13 @@ void runConsole(void*) {
   }
 }
 
+void confirmFirmwareWhenOnline(void*) {
+  while (s_wifiManager.status().stationState != WiFiManager::StationState::kConnected)
+    vTaskDelay(pdMS_TO_TICKS(kFirmwareConfirmPollMs));
+  FirmwareUpdater::confirmRunningImage();
+  vTaskDelete(nullptr);
+}
+
 // Settings, Wi-Fi (client network and setup portal), NTP, and the configuration web server.
 // Failures are logged. Returns whether the NTP client is running: without it the clock is never
 // set, so nothing can be transmitted.
@@ -166,7 +180,9 @@ bool startNetworking() {
   if (s_captiveDNSServer.start(s_wifiManager.portalAddress()) != ESP_OK)
     ESP_LOGE(kTag, "captive-portal DNS server start failed");
   if (s_webServer.start() != ESP_OK)
-    ESP_LOGE(kTag, "web server start failed");
+    ESP_LOGE(kTag, "web server start failed"); // a new firmware image is not confirmed: it rolls back on the next reset
+  else if (FirmwareUpdater::isRunningImagePendingVerify())
+    xTaskCreate(confirmFirmwareWhenOnline, "FirmwareConfirm", kFirmwareConfirmTaskStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr);
   return isNTPRunning;
 }
 
@@ -207,6 +223,7 @@ void startBroadcast() {
 
 extern "C" void app_main(void) {
   configureAlarmOut();
+  FirmwareUpdater::logRunningImage();
 
   if (!runSelfTest()) {
     ESP_LOGE(kTag, "self-test failed; not transmitting");

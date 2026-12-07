@@ -13,8 +13,10 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 // Streams FLEX frames continuously on the radio-module FSK lines using the ESP32-C6's PARLIO TX
 // unit, with frame starts aligned to the UTC frame grid (FlexFrameTime) of the system clock.
@@ -35,6 +37,8 @@
 //   system time was stepped by more than kRealignThresholdUs (an NTP sync), or the drift ever
 //   exceeds it (stalled pipeline), the stream is stopped and restarted on the next frame boundary
 //   of the new UTC grid. Smaller corrections are absorbed by the frame length adjustments.
+// - suspend() stops the stream on a frame boundary, for a firmware update and the restart after it:
+//   the Flurry can crash when a frame is cut off mid-transmission.
 class FlexTransmitter {
 public:
   struct Config {
@@ -59,6 +63,14 @@ public:
   // after the kBufferCount frames in flight (about 5.6 s).
   int32_t bitRateTrimPPM() const { return m_bitRateTrimPPM.load(); }
   void setBitRateTrimPPM(int32_t);
+
+  // Stops transmitting at the end of the frames already queued (a frame boundary) and waits for
+  // that, up to `timeoutMs` (the queued frames take up to kBufferCount frame durations, about
+  // 5.6 s). Returns whether the transmitter is idle. Safe to call from any task, also before
+  // start(), in which case the stream doesn't begin until resume(). Calls don't nest.
+  bool suspend(uint32_t timeoutMs);
+  // Restarts the stream on the next frame boundary of the UTC grid.
+  void resume();
 
 private:
   static constexpr size_t kBufferCount = 3;
@@ -87,7 +99,9 @@ private:
 
   esp_err_t configureHardware();
   void run();
-  void startStream();
+  void waitWhileSuspended();
+  // Returns false, with nothing queued, if a suspend was requested before the first frame.
+  bool startStream();
   void streamUntilRealignmentNeeded();
   void stopStream();
 
@@ -116,4 +130,9 @@ private:
   DriftStatistics m_driftStatistics;
   FlexFrameBuilder::FrameBits m_frameBits{};
   std::atomic<int32_t> m_bitRateTrimPPM{0};
+
+  std::mutex m_suspendMutex; // guards m_isIdle and changes to m_isSuspendRequested
+  std::condition_variable m_suspendCondition;
+  std::atomic<bool> m_isSuspendRequested{false}; // also read by the stream loop without the mutex
+  bool m_isIdle = true; // no frames in flight (also before start())
 };

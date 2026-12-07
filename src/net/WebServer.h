@@ -3,6 +3,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
+class FirmwareUpdater;
 class NTPClient;
 class SettingsStore;
 class WeatherClient;
@@ -17,6 +18,11 @@ class WiFiManager;
 // - POST /api/wifi: {"ssid", "password"} tries a network (WiFiManager::requestConnect). Without
 //   "password", the saved password is reused if the SSID is the saved one.
 // - GET /api/scan: the latest scan results; POST /api/scan starts a new scan.
+// - POST /api/firmware: a firmware image (the build's firmware.bin) as the raw request body. It is
+//   checked, written to the inactive OTA slot, and verified (FirmwareUpdater); on success the
+//   response is {"result": "restarting"} and the device restarts into it a second later. Errors: 400
+//   (wrong or corrupt file), 409 (an update is already running), 500. The server handles one
+//   request at a time, so other requests wait until the upload is done.
 // - Anything else: the files packed from www/ ("/" is /index.html).
 //
 // Captive portal: a request that reaches the portal address but names another host (an operating
@@ -24,7 +30,7 @@ class WiFiManager;
 // own page, which makes phones and computers pop up their sign-in window.
 class WebServer {
 public:
-  WebServer(SettingsStore*, WiFiManager*, NTPClient*, WeatherClient*);
+  WebServer(SettingsStore*, WiFiManager*, NTPClient*, WeatherClient*, FirmwareUpdater*);
 
   esp_err_t start();
 
@@ -35,6 +41,7 @@ private:
   static esp_err_t handlePostWiFi(httpd_req_t*);
   static esp_err_t handleGetScan(httpd_req_t*);
   static esp_err_t handlePostScan(httpd_req_t*);
+  static esp_err_t handlePostFirmware(httpd_req_t*);
   static esp_err_t handleGetFile(httpd_req_t*);
 
   // Whether the request arrived on the portal interface.
@@ -48,5 +55,6 @@ private:
   WiFiManager* m_wifiManager;
   NTPClient* m_ntpClient;
   WeatherClient* m_weatherClient;
+  FirmwareUpdater* m_firmwareUpdater;
   httpd_handle_t m_server = nullptr;
 };

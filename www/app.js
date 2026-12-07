@@ -7,6 +7,9 @@ const kAttemptPollMs = 1000;
 const kScanPollMs = 1500;
 const kRequestTimeoutMs = 5000;
 const kOtherNetwork = "\u0000other"; // radio value for the "Other network" row
+const kRestartPollMs = 2000;
+const kRestartTimeoutMs = 120000;
+const kConfirmTimeoutMs = 90000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,6 +21,8 @@ const state = {
   selected: null, // SSID, kOtherNetwork, or null
   isAttemptRunning: false,
   hasEditedSettings: false,
+  firmwareImage: null, // { file, version, buildTime } of the chosen update file
+  isUpdatingFirmware: false,
 };
 
 async function api(path, options = {}) {
@@ -133,7 +138,9 @@ function renderStatus() {
 
   const footer = $("footer");
   footer.textContent = "";
-  const parts = [`Firmware ${status.firmwareVersion}`, `up ${formatUptime(status.uptimeSeconds)}`];
+  renderFirmware();
+
+  const parts = [`Firmware ${status.firmware.version}`, `up ${formatUptime(status.uptimeSeconds)}`];
   footer.append(parts.join(" · "));
   if (station.state === "connected") {
     footer.append(document.createElement("br"));
@@ -362,10 +369,167 @@ async function saveSettings(event) {
   }
 }
 
+// ---- Firmware ----
+
+function renderFirmware() {
+  const firmware = state.status.firmware;
+  let text = `Version ${firmware.version}, built ${firmware.buildTime}, running from ${firmware.partition}.`;
+  if (firmware.isPendingVerify)
+    text += " This version was just installed: it confirms itself once the Flurry is on your network, and goes back to the previous version if it restarts before then.";
+  $("firmware-summary").textContent = text;
+}
+
+function updateFirmwareButton() {
+  $("update-firmware").disabled = state.isUpdatingFirmware || !state.firmwareImage;
+}
+
+// Reads the version and build time from an ESP-IDF app image: esp_image_header_t (24 bytes) and
+// esp_image_segment_header_t (8), then esp_app_desc_t. Returns null if `bytes` isn't one.
+function readAppDescription(bytes) {
+  const kAppDescriptionOffset = 32;
+  if (bytes.length < kAppDescriptionOffset + 256 || bytes[0] !== 0xe9) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  if (view.getUint32(kAppDescriptionOffset, true) !== 0xabcd5432) return null;
+  const text = (offset, length) => {
+    const field = bytes.subarray(kAppDescriptionOffset + offset, kAppDescriptionOffset + offset + length);
+    const end = field.indexOf(0);
+    return new TextDecoder().decode(end < 0 ? field : field.subarray(0, end));
+  };
+  return { version: text(16, 32), projectName: text(48, 32), buildTime: `${text(96, 16)} ${text(80, 16)}` };
+}
+
+async function chooseFirmwareFile() {
+  const file = $("firmware-file").files[0];
+  const info = $("firmware-file-info");
+  state.firmwareImage = null;
+  setMessage($("firmware-message"), "");
+  info.textContent = "";
+  updateFirmwareButton();
+  if (!file) return;
+
+  const description = readAppDescription(new Uint8Array(await file.slice(0, 512).arrayBuffer()));
+  const firmware = state.status && state.status.firmware;
+  let problem = null;
+  if (!description) problem = "This isn’t a firmware image. Choose firmware.bin (not bootloader.bin, partitions.bin, or a merged image).";
+  else if (firmware && description.projectName !== firmware.projectName) problem = `This image is for another project (“${description.projectName}”).`;
+  else if (firmware && file.size > firmware.maxImageBytes) problem = `The file is larger than the ${Math.floor(firmware.maxImageBytes / 1024)} KB firmware slot.`;
+  if (problem) {
+    setMessage($("firmware-message"), problem, "bad");
+    return;
+  }
+  state.firmwareImage = { file, ...description };
+  let text = `Version ${description.version}, built ${description.buildTime}, ${Math.round(file.size / 1024)} KB.`;
+  if (firmware && description.version === firmware.version) text += " This is the version already running.";
+  info.textContent = text;
+  updateFirmwareButton();
+}
+
+// Sends the image; resolves with the response's JSON body and status.
+function uploadFirmware(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", "/api/firmware");
+    request.setRequestHeader("Content-Type", "application/octet-stream");
+    request.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    });
+    request.addEventListener("load", () => {
+      let body = null;
+      try {
+        body = JSON.parse(request.responseText);
+      } catch {
+        // Not JSON.
+      }
+      resolve({ status: request.status, body });
+    });
+    request.addEventListener("error", () => reject(new Error("The connection to the Flurry was lost during the upload.")));
+    request.send(file);
+  });
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Waits for the Flurry to come back after the restart; returns its status, or null on timeout.
+async function waitForRestart(previousUptimeSeconds, uploadStartedAt) {
+  const deadline = Date.now() + kRestartTimeoutMs;
+  while (Date.now() < deadline) {
+    await delay(kRestartPollMs);
+    try {
+      const status = await api("/api/status");
+      const expectedUptime = previousUptimeSeconds + (Date.now() - uploadStartedAt) / 1000;
+      if (status.uptimeSeconds < expectedUptime - 10) return status;
+    } catch {
+      // Still restarting.
+    }
+  }
+  return null;
+}
+
+async function updateFirmware(event) {
+  event.preventDefault();
+  const image = state.firmwareImage;
+  if (!image || !state.status) return;
+  const message = $("firmware-message");
+  const progress = $("firmware-progress");
+  state.isUpdatingFirmware = true;
+  updateFirmwareButton();
+  $("firmware-file").disabled = true;
+  progress.value = 0;
+  progress.classList.remove("hidden");
+  setMessage(message, "Uploading…");
+
+  const previousUptimeSeconds = state.status.uptimeSeconds;
+  const uploadStartedAt = Date.now();
+  try {
+    const response = await uploadFirmware(image.file, (fraction) => {
+      progress.value = fraction * 100;
+      setMessage(message, fraction < 1 ? `Uploading… ${Math.floor(fraction * 100)}%` : "Verifying…");
+    });
+    if (response.status !== 200)
+      throw new Error((response.body && response.body.error) || `The update failed (HTTP ${response.status}).`);
+
+    setMessage(message, `Version ${image.version} installed. The Flurry is restarting…`);
+    progress.removeAttribute("value"); // indeterminate
+    let status = await waitForRestart(previousUptimeSeconds, uploadStartedAt);
+    if (!status) throw new Error("The Flurry hasn’t come back after restarting. If it was set up through its own network, reconnect to that network or to your home network and reload this page.");
+    state.status = status;
+    renderStatus();
+    if (status.firmware.version !== image.version)
+      throw new Error(`The Flurry restarted but is running ${status.firmware.version}, not ${image.version}: the new version didn’t start and the previous one was restored.`);
+
+    setMessage(message, `Running version ${image.version}. Waiting for it to confirm itself on the network…`);
+    const deadline = Date.now() + kConfirmTimeoutMs;
+    while (status.firmware.isPendingVerify && Date.now() < deadline) {
+      await delay(kRestartPollMs);
+      try {
+        status = await api("/api/status");
+        state.status = status;
+        renderStatus();
+      } catch {
+        // Try again.
+      }
+    }
+    if (status.firmware.isPendingVerify) setMessage(message, `Running version ${image.version}, but it hasn’t confirmed itself yet. It goes back to the previous version if it restarts before it does.`, "bad");
+    else setMessage(message, `Updated to version ${image.version}. Reload the page to get its newest version.`, "good");
+    $("firmware-file").value = "";
+    state.firmwareImage = null;
+    $("firmware-file-info").textContent = "";
+  } catch (error) {
+    setMessage(message, error.message, "bad");
+  } finally {
+    state.isUpdatingFirmware = false;
+    $("firmware-file").disabled = false;
+    progress.classList.add("hidden");
+    updateFirmwareButton();
+  }
+}
+
 // ---- Setup ----
 
 $("wifi-form").addEventListener("submit", connect);
 $("settings-form").addEventListener("submit", saveSettings);
+$("firmware-form").addEventListener("submit", updateFirmware);
+$("firmware-file").addEventListener("change", chooseFirmwareFile);
 $("settings-form").addEventListener("input", () => {
   state.hasEditedSettings = true;
   setMessage($("settings-message"), "");
@@ -384,5 +548,6 @@ refreshStatus();
 loadSettings();
 refreshScan();
 setInterval(() => {
-  if (!state.isAttemptRunning) refreshStatus();
+  // The web server handles one request at a time, so polls would queue behind an upload.
+  if (!state.isAttemptRunning && !state.isUpdatingFirmware) refreshStatus();
 }, kStatusPollMs);

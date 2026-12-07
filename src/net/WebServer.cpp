@@ -1,5 +1,6 @@
 #include "net/WebServer.h"
 
+#include "net/FirmwareUpdater.h"
 #include "net/NTPClient.h"
 #include "net/SettingsStore.h"
 #include "net/WeatherClient.h"
@@ -7,7 +8,6 @@
 #include "net/WiFiManager.h"
 
 #include "cJSON.h"
-#include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,9 @@ constexpr uint16_t kMaxURIHandlers = 12;
 constexpr size_t kMaxRequestHeaderBytes = 2048; // phones' browsers send long headers
 constexpr size_t kMaxRequestBodyBytes = 1024;
 constexpr uint32_t kMaxBodyTimeouts = 2;
+constexpr size_t kFirmwareChunkBytes = 4096;
+constexpr uint32_t kMaxFirmwareTimeouts = 3; // consecutive receive timeouts before giving up
+constexpr uint32_t kRestartDelayMs = 1000; // time for the response to reach the client
 
 using JSONPointer = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 
@@ -162,6 +166,15 @@ std::string trimmed(const char* text) {
   return std::string(view);
 }
 
+esp_err_t sendFirmwareError(httpd_req_t* request, FirmwareUpdater::Outcome outcome, const std::string& message) {
+  const char* status = "500 Internal Server Error";
+  if (outcome == FirmwareUpdater::Outcome::kInvalidImage)
+    status = "400 Bad Request";
+  else if (outcome == FirmwareUpdater::Outcome::kBusy)
+    status = "409 Conflict";
+  return sendError(request, status, message.c_str());
+}
+
 const WebAsset* findWebAsset(std::string_view path) {
   for (size_t i = 0; i < kWebAssetCount; ++i) {
     if (path == kWebAssets[i].path)
@@ -174,11 +187,12 @@ WebServer* serverFor(httpd_req_t* request) { return static_cast<WebServer*>(requ
 
 } // namespace
 
-WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager, NTPClient* ntpClient, WeatherClient* weatherClient) :
+WebServer::WebServer(SettingsStore* settingsStore, WiFiManager* wifiManager, NTPClient* ntpClient, WeatherClient* weatherClient, FirmwareUpdater* firmwareUpdater) :
   m_settingsStore(settingsStore),
   m_wifiManager(wifiManager),
   m_ntpClient(ntpClient),
-  m_weatherClient(weatherClient) {}
+  m_weatherClient(weatherClient),
+  m_firmwareUpdater(firmwareUpdater) {}
 
 esp_err_t WebServer::start() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -198,6 +212,7 @@ esp_err_t WebServer::start() {
     {    .uri = "/api/wifi", .method = HTTP_POST,     .handler = handlePostWiFi, .user_ctx = this},
     {    .uri = "/api/scan",  .method = HTTP_GET,      .handler = handleGetScan, .user_ctx = this},
     {    .uri = "/api/scan", .method = HTTP_POST,     .handler = handlePostScan, .user_ctx = this},
+    {.uri = "/api/firmware", .method = HTTP_POST, .handler = handlePostFirmware, .user_ctx = this},
     {           .uri = "/*",  .method = HTTP_GET,      .handler = handleGetFile, .user_ctx = this},
   };
   for (const auto& handler : handlers)
@@ -221,9 +236,18 @@ esp_err_t WebServer::handleGetStatus(httpd_req_t* request) {
   JSONPointer json = makeJSONObject();
   cJSON_AddStringToObject(json.get(), "deviceName", wifiManager->portalSSID().c_str());
   cJSON_AddStringToObject(json.get(), "hostname", wifiManager->hostname().c_str());
-  cJSON_AddStringToObject(json.get(), "firmwareVersion", esp_app_get_description()->version);
   cJSON_AddNumberToObject(json.get(), "uptimeSeconds", static_cast<double>(esp_timer_get_time() / 1000000));
   cJSON_AddBoolToObject(json.get(), "isPortalRequest", server->isPortalRequest(request));
+
+  const FirmwareUpdater::Status firmwareStatus = server->m_firmwareUpdater->status();
+  cJSON* firmware = cJSON_AddObjectToObject(json.get(), "firmware");
+  cJSON_AddStringToObject(firmware, "projectName", firmwareStatus.projectName.c_str());
+  cJSON_AddStringToObject(firmware, "version", firmwareStatus.version.c_str());
+  cJSON_AddStringToObject(firmware, "buildTime", firmwareStatus.buildTime.c_str());
+  cJSON_AddStringToObject(firmware, "partition", firmwareStatus.partition.c_str());
+  cJSON_AddBoolToObject(firmware, "isPendingVerify", firmwareStatus.isPendingVerify);
+  cJSON_AddBoolToObject(firmware, "isUpdating", firmwareStatus.isUpdating);
+  cJSON_AddNumberToObject(firmware, "maxImageBytes", static_cast<double>(firmwareStatus.maxImageBytes));
 
   cJSON* portal = cJSON_AddObjectToObject(json.get(), "portal");
   cJSON_AddBoolToObject(portal, "isActive", status.isPortalActive);
@@ -372,6 +396,49 @@ esp_err_t WebServer::handlePostScan(httpd_req_t* request) {
   JSONPointer json = makeJSONObject();
   cJSON_AddBoolToObject(json.get(), "isScanning", true);
   return sendJSON(request, json.get(), "202 Accepted");
+}
+
+esp_err_t WebServer::handlePostFirmware(httpd_req_t* request) {
+  FirmwareUpdater* updater = serverFor(request)->m_firmwareUpdater;
+  std::string message;
+  FirmwareUpdater::Outcome outcome = updater->begin(request->content_len, message);
+  if (outcome != FirmwareUpdater::Outcome::kOK)
+    return sendFirmwareError(request, outcome, message);
+
+  std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[kFirmwareChunkBytes]);
+  if (!buffer) {
+    updater->abort();
+    return sendError(request, "500 Internal Server Error", "Out of memory.");
+  }
+  size_t received = 0;
+  uint32_t timeoutCount = 0;
+  while (received < request->content_len) {
+    const size_t wanted = std::min(kFirmwareChunkBytes, request->content_len - received);
+    const int32_t count = httpd_req_recv(request, reinterpret_cast<char*>(buffer.get()), wanted);
+    if (count == HTTPD_SOCK_ERR_TIMEOUT && ++timeoutCount < kMaxFirmwareTimeouts)
+      continue;
+    if (count <= 0) {
+      ESP_LOGW(kTag, "firmware upload interrupted");
+      updater->abort();
+      return ESP_FAIL; // closes the connection
+    }
+    timeoutCount = 0;
+    received += static_cast<size_t>(count);
+    // On failure the updater has already abandoned the update. The rest of the body is discarded
+    // by the server after the response.
+    outcome = updater->write(buffer.get(), static_cast<size_t>(count), message);
+    if (outcome != FirmwareUpdater::Outcome::kOK)
+      return sendFirmwareError(request, outcome, message);
+  }
+
+  outcome = updater->finish(message);
+  if (outcome != FirmwareUpdater::Outcome::kOK)
+    return sendFirmwareError(request, outcome, message);
+  JSONPointer json = makeJSONObject();
+  cJSON_AddStringToObject(json.get(), "result", "restarting");
+  const esp_err_t result = sendJSON(request, json.get());
+  updater->scheduleRestart(kRestartDelayMs);
+  return result;
 }
 
 esp_err_t WebServer::handleGetFile(httpd_req_t* request) {

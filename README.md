@@ -11,11 +11,11 @@ broadcasts the time and weather the way the discontinued Ambient Information Net
 | `src/ambient/` | Ambient record encoders (`AmbientRecords`), per-frame message composition (`BroadcastScheduler`) from `IRecordSource`s (`TimeSyncSource`, `WeatherBroadcastSource`), city weather model and store (`CityWeather`, `WeatherTable`), bring-up test pattern (`SyntheticWeather`) |
 | `src/common/` | UTC calendar math, US time zones and DST (`USTimeZone`), streaming JSON parser (`JSONStreamParser`), logging shim |
 | `src/weather/` | National Weather Service API response readers (`NWSResponseParsers`) and conversion to `CityWeather` (`NWSConversion`); portable |
-| `src/net/` | settings in NVS (`SettingsStore`), Wi-Fi client and setup portal (`WiFiManager`), captive-portal DNS (`CaptiveDNSServer`, `CaptiveDNSResponder`), configuration web server and JSON API (`WebServer`), NTP (`NTPClient`), weather fetching (`WeatherClient`) |
+| `src/net/` | settings in NVS (`SettingsStore`), Wi-Fi client and setup portal (`WiFiManager`), captive-portal DNS (`CaptiveDNSServer`, `CaptiveDNSResponder`), configuration web server and JSON API (`WebServer`), NTP (`NTPClient`), weather fetching (`WeatherClient`), over-the-air firmware updates (`FirmwareUpdater`) |
 | `www/` | the configuration web page; packed into the firmware at build time by `tools/pack_www.py` |
 | `src/SelfTest.cpp` | spec test vectors; runs at boot and on the host |
 | `host/` | host-side tests and bring-up tools; `simulate_weather.py` streams the generated frames into the emulated PIC and checks its `~QW` replies; `mock_web_server.py` serves `www/` with a simulated device API; `fixtures/nws/` holds saved NWS API responses for the tests |
-| `tools/` | build-time scripts |
+| `tools/` | build-time scripts: web UI packing, firmware version, Wi-Fi upload target |
 
 Weather is produced into the `WeatherTable` by `WeatherClient` (or, for display tests, by
 `SyntheticWeather`: see `kShouldBroadcastTestPattern` in `src/app_main.cpp`) and broadcast
@@ -23,7 +23,10 @@ independently by `WeatherBroadcastSource`, which cycles through every city's rec
 
 ## Building
 
-* Firmware: `pio run`, `pio run -t upload`, `pio device monitor`.
+* Firmware: `pio run`, `pio run -t upload` (USB), `pio run -t ota` (over Wi-Fi, see below),
+  `pio device monitor`. The firmware's version string is `git describe --always --tags --dirty`;
+  `tools/pio_project_version.py` makes PlatformIO reconfigure when it changes, so it is always
+  current.
 * Host tests (MSVC): `host\build_and_test.cmd` builds everything except the transmitter and the
   network code, runs the self-test, checks the NWS readers against `host/fixtures/nws/`, and
   compares generated frames bit-for-bit with `docs/tools/flex_gen.py`.
@@ -33,6 +36,37 @@ independently by `WeatherBroadcastSource`, which cycles through every city's rec
   `python -I host/mock_web_server.py` and open http://localhost:8000/.
 * Flash layout (`partitions.csv`): two 1.75 MB OTA app slots. NVS sits where ESP-IDF's default
   table put it, so settings survive reflashing; only `pio run -t erase` clears them.
+
+## Firmware updates
+
+The build's `.pio/build/esp32c6/firmware.bin` is the update image. Two ways to install it over the
+network:
+
+* VS Code: PlatformIO > Project Tasks > esp32c6 > Custom > **Upload over Wi-Fi** (or `pio run -t ota`).
+  It builds, uploads to `custom_ota_host` in `platformio.ini` (override with the `FLURRY_HOST`
+  environment variable), and waits until the device runs the new version and has confirmed it.
+* The setup page's Firmware section: choose `firmware.bin` and press Update.
+
+What happens on the device (`FirmwareUpdater`):
+
+1. The image's header is checked first: an ESP32-C6 app image of this project, no larger than a
+   slot. Wrong files (`bootloader.bin`, `partitions.bin`, merged images) are rejected before
+   anything changes.
+2. The FLEX transmitter stops on a frame boundary (after the frames already queued, up to about
+   5.6 s): restarting mid-frame can crash the Flurry.
+3. The image is written to the inactive slot and verified (checksum and the SHA-256 hash appended to
+   every image). If that fails, or the upload breaks off, nothing changes and the transmitter
+   resumes.
+4. The device restarts into the new image. The alarm clock gets no signal for about 20 seconds in
+   all (stopping, writing, restarting, NTP).
+
+Rollback: a new image boots unconfirmed and confirms itself once the station has an IP address.
+If it resets before that (a crash, or a power cut), the bootloader goes back to the previous image.
+This catches images that crash, not ones that hang. Rollback is a bootloader setting
+(`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), and the bootloader is only written over USB: a device
+flashed before it was enabled needs one `pio run -t upload`.
+
+If an update leaves the device unreachable, flash it over USB (`pio run -t upload`).
 
 ## Network setup
 
